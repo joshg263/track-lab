@@ -115,6 +115,7 @@ test('Terraces: folded lap that drives, with room for its run-off', () => {
 });
 
 test('run-off follows approach speed, stays in range and never overlaps the track', () => {
+  assert.deepEqual(ring.runoff!.corners.filter((c) => !c.ok), []);
   const big = folded.runoff!.corners;
   for (const c of big) { assert.ok(c.have <= DEPTH_MAX + 1); assert.ok(c.hit <= ASSUME.absorb * 1.1); }
   // Same corner, much slower arrival: a kink just before the first turn takes speed off.
