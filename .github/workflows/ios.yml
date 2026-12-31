@@ -2,7 +2,7 @@ name: iPhone app
 on:
   workflow_dispatch:
   push:
-    paths: ['ios/**', 'scripts/ios.mjs', 'src/rumble.ts', 'src/core/feel.ts', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'scripts/ios.mjs', 'src/rumble.ts', 'src/core/feel.ts', 'src/world/carModel.ts', '.github/workflows/ios.yml']
 permissions:
   contents: read
 jobs:

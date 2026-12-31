@@ -665,6 +665,7 @@ function frame(now: number) {
     const floor = terrain.sample(camera.position.x, -camera.position.z) + 25; if (camera.position.y < floor) camera.position.y = floor;
     sun.castShadow = camera.position.distanceTo(orbit.target) < 1100; placeCar(); shadowAround(orbit.target, clamp(camera.position.distanceTo(orbit.target) * 0.55, 120, 900));
   }
+  if (mode === 'drive') model.reach();
   sky.position.copy(camera.position);
   renderer.render(scene, camera);
   // Trade sharpness for frame rate on slower machines.

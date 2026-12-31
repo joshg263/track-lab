@@ -6,7 +6,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 export interface CarModel {
   root: THREE.Group; wheel: THREE.Object3D; body: THREE.Group;
   spin(angle: number, steer: number): void; display(gear: number, kmh: number, rpm: number): void;
-  cockpit(inside: boolean): void; braking(on: boolean): void;
+  cockpit(inside: boolean): void; reach(): void; braking(on: boolean): void;
 }
 type V3 = [number, number, number];
 const FRONT = -1.92, REAR = 1.62, RADIUS = 0.36;
@@ -70,7 +70,7 @@ function arm(a: V3, b: V3, chord = 0.05, thick = 0.016) {
 export function buildCar(env: THREE.Texture | null = null): CarModel {
   const root = new THREE.Group(), body = new THREE.Group(), driver = new THREE.Group(); root.add(body); body.add(driver);
   const std = (color: number, roughness: number, metalness = 0, e = 0.5) => new THREE.MeshStandardMaterial({ color, roughness, metalness, envMap: env, envMapIntensity: e, side: THREE.DoubleSide });
-  const carbon = std(0x15171a, 0.42, 0.25, 0.7), dull = std(0x0b0c0d, 0.85), rubber = std(0x161616, 0.88, 0, 0.25), metal = std(0x9aa0a3, 0.3, 0.85, 0.9), rim = std(0x24282b, 0.35, 0.6, 0.8), glove = std(0xe9e4d6, 0.8), seat = std(0x1b1d1f, 0.95, 0, 0.1);
+  const carbon = std(0x15171a, 0.42, 0.25, 0.7), dull = std(0x0b0c0d, 0.85), rubber = std(0x161616, 0.88, 0, 0.25), metal = std(0x9aa0a3, 0.3, 0.85, 0.9), rim = std(0x24282b, 0.35, 0.6, 0.8), glove = std(0x7d1a14, 0.85, 0, 0.2), seat = std(0x1b1d1f, 0.95, 0, 0.1);
   const white = std(0xeceae2, 0.35), visor = std(0x101820, 0.08, 0.6, 1.2), mirror = std(0xb9c6cc, 0.05, 1, 1.3);
   // Paint: red over a black lower body, split by a white flash. Drawn per pixel so the edges stay crisp.
   const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.12, envMap: env, envMapIntensity: 0.28, side: THREE.DoubleSide });
@@ -176,7 +176,7 @@ export function buildCar(env: THREE.Texture | null = null): CarModel {
   // ---- Wheels
   const hubs: { steer: THREE.Group; roll: THREE.Group; front: boolean }[] = [];
   const band = new THREE.MeshBasicMaterial({ color: 0xd9b21d, side: THREE.DoubleSide }), letters = new THREE.MeshBasicMaterial({ color: 0xc4c1b6, side: THREE.DoubleSide });
-  const sleeve = std(0x8f1c14, 0.95, 0, 0.15), nuts = [std(0xc92a1c, 0.35, 0.6), std(0x2f6fd0, 0.35, 0.6)];
+  const sleeve = std(0x2a2f36, 0.95, 0, 0.25), cuff = std(0xd9d5c8, 0.9, 0, 0.2), nuts = [std(0xc92a1c, 0.35, 0.6), std(0x2f6fd0, 0.35, 0.6)];
   for (const front of [true, false]) for (const s of [-1, 1]) {
     const steer = new THREE.Group(), roll = new THREE.Group(), w = front ? 0.305 : 0.405, h = w / 2, r = RADIUS, rr = 0.235;
     steer.position.set(s * (front ? 0.845 : 0.795), r, front ? FRONT : REAR); steer.add(roll); root.add(steer);
@@ -210,22 +210,56 @@ export function buildCar(env: THREE.Texture | null = null): CarModel {
   add(plate([[-0.12, 0.03], [-0.1, 0.07], [0, 0.066], [0.1, 0.07], [0.12, 0.03], [0.11, -0.05], [0.06, -0.075], [0, -0.066], [-0.06, -0.075], [-0.11, -0.05]], 0.016), carbon, 0, 0, -0.008);
   for (const s of [-1, 1]) {
     const grip = add(new THREE.TubeGeometry(curve([[s * 0.1, 0.07, 0], [s * 0.135, 0.055, 0.004], [s * 0.142, 0, 0.008], [s * 0.132, -0.06, 0.004], [s * 0.1, -0.072, 0]]), 24, 0.017, 10), rubber); grip.castShadow = false;
-    // Gloved hand wrapped round the grip: palm, thumb and four fingers, then the sleeve
+    // Gloved hand wrapped round the grip: palm, thumb and four fingers
     const palm = add(new THREE.SphereGeometry(0.034, 16, 12).scale(0.75, 1.15, 0.8), glove, s * 0.158, -0.005, 0.01); palm.rotation.z = s * 0.12;
     for (let k = 0; k < 4; k++) add(new THREE.CapsuleGeometry(0.0105, 0.03, 4, 8).rotateZ(Math.PI / 2), glove, s * 0.146, 0.032 - k * 0.021, -0.02 + (k === 0 ? 0.004 : 0));
     add(new THREE.CapsuleGeometry(0.0115, 0.032, 4, 8).rotateZ(s * 0.95), glove, s * 0.132, 0.022, 0.03);
-    const wrist = add(new THREE.TubeGeometry(curve([[s * 0.158, -0.012, 0.014], [s * 0.17, -0.045, 0.06], [s * 0.2, -0.1, 0.16], [s * 0.235, -0.16, 0.3], [s * 0.25, -0.19, 0.5]]), 24, 0.036, 14), sleeve); wrist.castShadow = false;
-    add(new THREE.TorusGeometry(0.036, 0.007, 8, 20).rotateX(-0.7), glove, s * 0.171, -0.05, 0.068);
     for (let k = 0; k < 3; k++) add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.01, 12).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: [0x3aa65a, 0xe0a72c, 0x3a78c2][k] }), s * 0.087, 0.035 - k * 0.034, 0.013);
     add(new THREE.CylinderGeometry(0.012, 0.013, 0.012, 16).rotateX(Math.PI / 2), metal, s * 0.04, -0.052, 0.013);
   }
+  // Arms: the shoulders stay in the seat, the hands go round with the wheel, and the elbows bend to suit.
+  const RINGS = 26, SIDES = 14, UPPER = 0.29, FORE = 0.27;
+  const arms = [-1, 1].map((s) => {
+    const tube = (rings: number, m: THREE.Material) => {
+      const g = new THREE.BufferGeometry(), idx: number[] = []; g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rings * SIDES * 3), 3));
+      for (let r = 0; r < rings - 1; r++) for (let k = 0; k < SIDES; k++) { const a = r * SIDES + k, b = r * SIDES + ((k + 1) % SIDES); idx.push(a, a + SIDES, b, b, a + SIDES, b + SIDES); }
+      g.setIndex(idx); const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.receiveShadow = true; body.add(o); return o;
+    };
+    return { s, arm: tube(RINGS, sleeve), cuff: tube(4, cuff), shoulder: new THREE.Vector3(s * 0.2, 0.52, 0.17) };
+  });
+  const hand = new THREE.Vector3(), elbow = new THREE.Vector3(), along = new THREE.Vector3(), pole = new THREE.Vector3(), at = new THREE.Vector3(), dirn = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3(), low = new THREE.Vector3();
+  function reach() {
+    wheelMount.updateMatrix(); wheel.updateMatrix();
+    for (const q of arms) {
+      hand.set(q.s * 0.166, -0.022, 0.03).applyMatrix4(wheel.matrix).applyMatrix4(wheelMount.matrix); hand.z += 0.025;
+      along.copy(hand).sub(q.shoulder); const span = along.length(), d = Math.min(span, (UPPER + FORE) * 0.985); along.normalize();
+      const a = (UPPER * UPPER - FORE * FORE + d * d) / (2 * d), out = Math.sqrt(Math.max(0, UPPER * UPPER - a * a));
+      pole.set(q.s * 0.35, -1, 0.1); pole.addScaledVector(along, -pole.dot(along)).normalize();
+      elbow.copy(q.shoulder).addScaledVector(along, (a / d) * span).addScaledVector(pole, out);
+      // Follow the bones with the corner at the elbow rounded off.
+      const point = (t: number, o: THREE.Vector3) => { const e = 0.5, r = 0.13; if (t < e - r) return o.copy(q.shoulder).lerp(elbow, t / e); if (t > e + r) return o.copy(elbow).lerp(hand, (t - e) / (1 - e)); const v = (t - e + r) / (2 * r); at.copy(q.shoulder).lerp(elbow, (e - r) / e); low.copy(elbow).lerp(hand, r / (1 - e)); return o.set(0, 0, 0).addScaledVector(at, (1 - v) ** 2).addScaledVector(elbow, 2 * v * (1 - v)).addScaledVector(low, v * v); };
+      const wrap = (mesh: THREE.Mesh, rings: number, t0: number, t1: number, size: (t: number) => number) => {
+        const p = mesh.geometry.getAttribute('position') as THREE.BufferAttribute, c = new THREE.Vector3(), n = new THREE.Vector3();
+        for (let r = 0; r < rings; r++) {
+          const t = t0 + ((t1 - t0) * r) / (rings - 1); point(t, c); point(Math.min(1, t + 0.02), n); point(Math.max(0, t - 0.02), dirn); dirn.subVectors(n, dirn).normalize();
+          u.set(1, 0, 0).addScaledVector(dirn, -dirn.x).normalize(); w.crossVectors(dirn, u); const R = size(t);
+          for (let k = 0; k < SIDES; k++) { const f = (k / SIDES) * Math.PI * 2, x = Math.cos(f) * R, y = Math.sin(f) * R; p.setXYZ(r * SIDES + k, c.x + u.x * x + w.x * y, c.y + u.y * x + w.y * y, c.z + u.z * x + w.z * y); }
+        }
+        p.needsUpdate = true; mesh.geometry.computeVertexNormals();
+      };
+      // Narrow at the wrist, fuller below the elbow, with soft creases in the cloth around the bend.
+      wrap(q.arm, RINGS, 0, 0.97, (t) => 0.045 - 0.019 * Math.max(0, (t - 0.5) / 0.5) ** 1.3 + 0.0022 * Math.sin(t * 95) * Math.exp(-(((t - 0.52) / 0.16) ** 2)));
+      wrap(q.cuff, 4, 0.925, 1, () => 0.0285);
+    }
+  }
+  reach();
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 160;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   add(new THREE.PlaneGeometry(0.125, 0.078), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), 0, 0.012, 0.0135).castShadow = false;
   const g = cv.getContext('2d')!;
   let last = '';
   return {
-    root, body, wheel,
+    root, body, wheel, reach,
     cockpit(inside) { driver.visible = !inside; },
     braking(on) { lamp.color.setHex(on ? 0xff2a14 : 0x3a0705); },
     spin(angle, steer) { for (const h of hubs) { h.roll.rotation.x = -angle; if (h.front) h.steer.rotation.y = steer; } },
