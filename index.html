@@ -10,8 +10,21 @@
 <body data-mode="loading">
   <canvas id="view" tabindex="0" aria-label="3D view of the circuit"></canvas>
 
+  <main id="home" class="layer">
+    <section id="card">
+      <h1>Track Lab</h1>
+      <p>Design a race circuit on real terrain, then drive it.</p>
+      <label for="pick">Circuit</label>
+      <select id="pick"></select>
+      <p id="facts"></p>
+      <button id="hdrive" class="primary">Drive</button>
+      <div><button id="hedit">Edit track</button><button id="hwatch">Watch a lap</button></div>
+    </section>
+  </main>
+
   <div id="design" class="layer">
     <header>
+      <button id="gohome">Home</button>
       <h1>Track Lab</h1>
       <label class="sr" for="layout">Circuit</label>
       <select id="layout"></select>
@@ -35,10 +48,17 @@
     <canvas id="map" width="320" height="320"></canvas>
     <div id="speedo"><span id="gear">1</span><b id="kmh">0</b><i>km/h</i><div id="pedals"><s id="brk"></s><s id="thr"></s></div></div>
     <nav>
-      <button id="exit">Edit track</button><button id="auto" aria-pressed="false">Autopilot</button><button id="cam">Camera</button><button id="aid" aria-pressed="true">Racing line</button><button id="mute" aria-pressed="true">Sound</button>
+      <button id="open" aria-haspopup="dialog">Menu</button><button id="auto" aria-pressed="false">Autopilot</button><button id="cam">Camera</button><button id="aid" aria-pressed="true">Racing line</button><button id="mute" aria-pressed="true">Sound</button>
     </nav>
     <p id="tip"></p>
   </div>
+
+  <dialog id="menu" aria-label="Paused">
+    <h2>Paused</h2>
+    <button id="resume" class="primary" autofocus>Resume</button>
+    <button id="medit">Edit track</button>
+    <button id="mhome">Home</button>
+  </dialog>
 
   <div id="loading"><p>Surveying the valley…</p></div>
   <p id="credit">Elevation: Copernicus DEM © DLR / Airbus, ESA · Imagery: <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (modified Copernicus Sentinel data 2016 &amp; 2017), CC BY 4.0</p>

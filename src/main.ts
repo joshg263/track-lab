@@ -66,7 +66,7 @@ scene.add(sun, sun.target);
 let terrain: Terrain, ground: GroundMesh, props: Props, track: Track, road: THREE.Mesh | undefined, apron: THREE.Group | undefined, car: Car;
 const model = buildCar(scene.environment); scene.add(model.root);
 const sound = new Sound();
-let mode: 'design' | 'drive' = 'design';
+let mode: 'home' | 'design' | 'drive' = 'home';
 
 function shadowAround(p: THREE.Vector3, size: number) {
   const c = sun.shadow.camera;
@@ -328,9 +328,12 @@ function refreshUi() {
   stat('Run-off', short ? `${short} too short` : 'All clear');
   stat('Earth moved', `${((track.cut + track.fill) / 1e6).toFixed(2)}M m³`);
   $<HTMLButtonElement>('undo').disabled = !undoStack.length; $<HTMLButtonElement>('redo').disabled = !redoStack.length;
-  const sel = $<HTMLSelectElement>('layout'); sel.replaceChildren();
-  const names = PRESETS.map((p) => p.name); if (!names.includes(layout.name)) sel.add(new Option(layout.name, 'current'));
-  PRESETS.forEach((p, i) => sel.add(new Option(p.name, String(i)))); sel.value = names.includes(layout.name) ? String(names.indexOf(layout.name)) : 'current';
+  const names = PRESETS.map((p) => p.name);
+  for (const id of ['layout', 'pick']) {
+    const sel = $<HTMLSelectElement>(id); sel.replaceChildren(); if (!names.includes(layout.name)) sel.add(new Option(layout.name, 'current'));
+    PRESETS.forEach((p, i) => sel.add(new Option(p.name, String(i)))); sel.value = names.includes(layout.name) ? String(names.indexOf(layout.name)) : 'current';
+  }
+  $('facts').textContent = `${(track.length / 1000).toFixed(2)} km, ${track.corners.length} corners, about ${fmt(track.lapTime)} a lap`;
   buildPanel(); drawChart();
 }
 function drawChart() {
@@ -365,14 +368,14 @@ const look = { yaw: 0, x: 0, y: 0, pitch: 0 };
 const chase = new THREE.Vector3();
 
 function enterDrive(watch: boolean, s = track.length - 230) {
-  if (track.crossing) { $('warn').textContent = 'Separate the crossing sections before driving. Bridges aren’t built yet.'; return; }
+  if (track.crossing) { if (mode === 'home') goEdit(); $('warn').textContent = 'Separate the crossing sections before driving. Bridges aren’t built yet.'; return; }
   fixedStand = seat = -1; if (view === 3) view = 0;
   mode = 'drive'; sun.castShadow = true; document.body.dataset.mode = 'drive'; overlay.visible = false; orbit.enabled = false; canvas.style.cursor = '';
   setAuto(watch); car.place(s); timing = false; lapTime = 0; lastS = car.s; acc = 0; steerIn = 0;
   rec = new Float32Array(track.n).fill(NaN); camera.near = 0.2; viewShift(); camera.updateProjectionMatrix();
   sound.start(); drawMap(true);
   $('best').textContent = `Estimate ${fmt(track.lapTime)}`; $('delta').textContent = '';
-  say(watch ? 'Autopilot is driving. Take over any time by steering or braking.' : document.body.classList.contains('thumbs') ? 'Drag left thumb to steer. Drag right thumb up to accelerate, down to brake.' : 'Drag with the mouse: sideways steers, up accelerates, down brakes. Or use arrow keys or WASD. C changes camera, P is autopilot, R puts you back on track, Esc returns to editing.');
+  say(watch ? 'Autopilot is driving. Take over any time by steering or braking.' : document.body.classList.contains('thumbs') ? 'Drag left thumb to steer. Drag right thumb up to accelerate, down to brake.' : 'Drag with the mouse: sideways steers, up accelerates, down brakes. Or use arrow keys or WASD. C changes camera, P is autopilot, R puts you back on track, Esc opens the menu.');
   chase.set(0, 0, 0); (document.activeElement as HTMLElement)?.blur(); canvas.focus({ preventScroll: true });
 }
 function exitDrive() {
@@ -384,6 +387,18 @@ function exitDrive() {
   let bi = -1, bd = 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
   select(bi); orbit.update();
 }
+// The first screen, and where the Home buttons lead: the whole circuit with a few big choices.
+function goHome() {
+  if (mode === 'drive') exitDrive();
+  select(-1); pickStand(-1); document.body.classList.remove('setup');
+  mode = 'home'; document.body.dataset.mode = 'home'; overlay.visible = false; orbit.enabled = false; canvas.style.cursor = ''; overview();
+}
+function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; overview(); }
+// Opening the menu pauses the drive; closing it any way but Edit or Home carries on.
+const menu = $<HTMLDialogElement>('menu');
+function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); menu.showModal(); }
+menu.addEventListener('close', () => { if (mode === 'drive') { sound.level(); canvas.focus({ preventScroll: true }); } });
+menu.addEventListener('click', (e) => { if (e.target === menu) menu.close(); }); // tap outside
 function nextView() { view = (view + 1) % (props.stands.length ? 4 : 3); fixedStand = seat = -1; chase.set(0, 0, 0); }
 function setAuto(on: boolean) { auto = on; $('auto').setAttribute('aria-pressed', String(on)); }
 function say(t: string) { const e = $('tip'); e.textContent = t; e.classList.remove('off'); note = performance.now() + 6500; }
@@ -511,6 +526,7 @@ function drawMap(fresh = false) {
 // ---------- events ----------
 addEventListener('keydown', (e) => {
   const field = (e.target as HTMLElement).closest?.('input,select');
+  if (mode === 'home' || menu.open) return;
   if (mode === 'design') {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) travel(redoStack, undoStack); else travel(undoStack, redoStack); }
     else if (!field && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
@@ -520,14 +536,16 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) return;
   if (/^Arrow|^Space$/.test(e.code)) e.preventDefault();
   keys.add(e.code); if (e.repeat) return;
-  if (e.code === 'Escape') exitDrive();
+  if (e.code === 'Escape') { e.preventDefault(); openMenu(); }
   else if (e.code === 'KeyC') nextView();
   else if (e.code === 'KeyP') setAuto(!auto);
   else if (e.code === 'KeyR') { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
 });
 addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); freeSticks(); });
 const press = (id: string, fn: () => void) => { $(id).addEventListener('click', () => { fn(); if (mode === 'drive') ($(id) as HTMLElement).blur(); }); };
-press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('exit', exitDrive);
+press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('open', openMenu);
+press('hdrive', () => enterDrive(false)); press('hwatch', () => enterDrive(true)); press('hedit', goEdit); press('gohome', goHome);
+press('resume', () => menu.close()); press('medit', () => { exitDrive(); menu.close(); }); press('mhome', () => { goHome(); menu.close(); });
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });
 press('undo', () => travel(undoStack, redoStack)); press('redo', () => travel(redoStack, undoStack));
 press('auto', () => setAuto(!auto)); press('cam', () => { nextView(); });
@@ -538,8 +556,8 @@ press('share', async () => {
   try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { history.replaceState(null, '', url); b.textContent = 'Link is in the address bar'; }
   setTimeout(() => (b.textContent = 'Copy link'), 2200);
 });
-$('layout').addEventListener('change', () => {
-  const v = $<HTMLSelectElement>('layout').value; if (v === 'current') return;
+for (const id of ['layout', 'pick']) $(id).addEventListener('change', () => {
+  const v = $<HTMLSelectElement>(id).value; if (v === 'current') return;
   undoStack.push(layout); redoStack = []; layout = copy(PRESETS[+v]); selected = -1; save(); rebuild(); overview();
 });
 // Drag sticks. Left half of the screen steers, right half is throttle (up) and brake (down). The stick
@@ -572,16 +590,17 @@ zone.addEventListener('pointermove', (e) => { const k = holding(e); if (k) moveS
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) zone.addEventListener(n, (e) => { const k = holding(e); if (k) freeStick(k); });
 zone.addEventListener('contextmenu', (e) => e.preventDefault());
 if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('thumbs');
-function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) drawChart(); }
+function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) { drawChart(); if (mode === 'home') overview(); } }
 addEventListener('resize', resize);
 const narrow = () => innerWidth <= 760;
 function safeArea() {
+  if (mode === 'home') { const c = $('card').getBoundingClientRect(); return innerWidth <= 760 && innerHeight > innerWidth ? { l: 24, r: innerWidth - 24, t: 30, b: c.top - 24 } : { l: c.right + 40, r: innerWidth - 40, t: 40, b: innerHeight - 50 }; }
   const foot = document.querySelector('footer')!.getBoundingClientRect();
   return { l: 34, r: innerWidth - (narrow() ? 34 : 312), t: narrow() ? 108 : 84, b: foot.top - 30 };
 }
 // Centre the view on the space the panels leave free.
 function viewShift() {
-  if (mode !== 'design') { camera.clearViewOffset(); return; }
+  if (mode === 'drive') { camera.clearViewOffset(); return; }
   const a = safeArea(); camera.setViewOffset(innerWidth, innerHeight, innerWidth / 2 - (a.l + a.r) / 2, innerHeight / 2 - (a.t + a.b) / 2, innerWidth, innerHeight);
 }
 function overview() {
@@ -602,7 +621,7 @@ let last = 0, slow = 0, frames = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now;
-  if (mode === 'drive') drive(dt);
+  if (mode === 'drive') { if (!menu.open) drive(dt); }
   else {
     if (fly) { const d = fly.clone().sub(orbit.target).multiplyScalar(1 - Math.exp(-6 * dt)); orbit.target.add(d); camera.position.add(d); if (camera.position.distanceTo(orbit.target) > 620) camera.position.lerp(orbit.target, 1 - Math.exp(-1.6 * dt)); else if (d.length() < 0.2) fly = null; }
     orbit.update();
@@ -627,8 +646,8 @@ async function init() {
   props = new Props(terrain, open); scene.add(props.group);
   let stored: string | null = null; try { stored = localStorage.getItem(SAVE); } catch { /* private mode */ }
   layout = decodeLayout(location.hash.slice(1), terrain) ?? decodeLayout(stored ?? '', terrain) ?? copy(TERRACES);
-  document.body.dataset.mode = 'design';
-  resize(); rebuild(); overview(); requestAnimationFrame(frame);
+  document.body.dataset.mode = 'home';
+  resize(); rebuild(); goHome(); requestAnimationFrame(frame);
 }
 init().catch((e) => { console.error(e); $('loading').innerHTML = '<p>The terrain didn’t load. Check your connection and refresh.</p>'; });
 if (import.meta.env.DEV) Object.assign(window, { lab: { get stands() { return props.stands; }, stand: (i: number) => { pickStand(i); }, watch: () => standView(), view: (v: number) => { view = v; }, get camera() { return camera; }, get model() { return model; }, get car() { return car; }, get track() { return track; }, get renderer() { return renderer; }, frame: (dt: number) => drive(dt), place: (s: number) => { car.place(s); lastS = car.s; }, handles: () => handles.map((h) => { const v = h.position.clone().project(camera); return { add: h.userData.add, x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; }) } });

@@ -3,7 +3,7 @@
 html, body { height: 100%; overflow: hidden; background: #b9cdd3; color: var(--ink); font: 500 15px/1.35 Barlow, system-ui, sans-serif; overscroll-behavior: none; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 .layer { position: fixed; inset: 0; pointer-events: none; display: none; }
-[data-mode=design] #design, [data-mode=drive] #hud { display: block; }
+[data-mode=home] #home, [data-mode=design] #design, [data-mode=drive] #hud { display: block; }
 .layer button, .layer select, .layer section, .layer footer { pointer-events: auto; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 button, select { font: 600 15px/1 Barlow, system-ui, sans-serif; color: var(--ink); background: var(--paper); border: 1px solid transparent; border-radius: 5px; padding: 0 13px; min-height: 38px; cursor: pointer; touch-action: manipulation; }
@@ -28,6 +28,12 @@ dd small { font: 600 14px Barlow, sans-serif; margin-left: 5px; } .good { color:
 #credit { position: fixed; bottom: 4px; left: 16px; right: 16px; font-size: 11px; color: #fff; opacity: .8; text-shadow: 0 0 4px #000a; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #credit a { color: inherit; pointer-events: auto; } [data-mode=drive] #credit { display: none; }
 #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #b9cdd3; font: 600 26px "Barlow Condensed", sans-serif; transition: opacity .5s; } body:not([data-mode=loading]) #loading { opacity: 0; pointer-events: none; }
 
+#card { position: absolute; left: max(40px, env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); width: 330px; max-height: calc(100vh - 32px); overflow: auto; background: var(--paper); border-radius: 9px; padding: 24px; display: grid; gap: 8px; }
+#card h1 { color: var(--ink); text-shadow: none; font-size: 46px; margin: 0; width: auto; } #card p { color: var(--soft); } #card label { font-weight: 600; margin-top: 10px; } #card select { font-size: 17px; border-color: var(--rule); min-height: 46px; max-width: none; width: 100%; }
+#card .primary { min-height: 58px; font-size: 21px; margin-top: 8px; } #card div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #card div button { min-height: 48px; border-color: var(--rule); }
+#menu { margin: auto; border: 0; border-radius: 9px; padding: 22px; width: min(310px, 86vw); background: var(--paper); color: var(--ink); } #menu::backdrop { background: #0b1214a6; } #menu h2 { font: 700 30px/1 "Barlow Condensed", sans-serif; margin-bottom: 14px; }
+#menu button { display: block; width: 100%; min-height: 52px; font-size: 17px; margin-top: 8px; border-color: var(--rule); } #menu .primary { border: 0; }
+
 #hud { color: #fff; text-shadow: 0 1px 6px #000b; }
 #times { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 18px; font-variant-numeric: tabular-nums; } #times b { font: 700 46px/1 "Barlow Condensed", sans-serif; } #delta { font: 700 25px "Barlow Condensed", sans-serif; margin-left: 11px; } #delta.good { color: #63e08e; } #delta.bad { color: #ff8a72; } #times small { display: block; font-size: 14px; }
 #map { position: absolute; left: 14px; top: 92px; width: 150px; height: 150px; }
@@ -51,5 +57,7 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
   #map { width: 104px; height: 104px; } nav { max-width: 52vw; } nav button { padding: 0 9px; font-size: 13px; } #times b { font-size: 34px; } #delta { display: block; margin: 0; } #map { top: 118px; } #kmh { font-size: 52px; }
 }
 @media (min-width: 761px) and (max-height: 760px) { #panel input { height: 18px; } #panel label { margin-top: 5px; } #panel .row { margin-top: 9px; } #panel .row button { min-height: 32px; } #panel > p { margin-bottom: 4px; } }
-@media (max-height: 520px) { #panel { max-height: calc(100vh - 160px); overflow: auto; top: 58px; } #map { width: 100px; height: 100px; } .thumbs #map { left: calc(max(14px, env(safe-area-inset-left)) + 122px); top: 6px; } }
+@media (max-width: 760px) and (orientation: portrait) { #card { left: 10px; right: 10px; width: auto; top: auto; transform: none; bottom: max(26px, calc(env(safe-area-inset-bottom) + 18px)); padding: 18px; } #card h1 { font-size: 38px; } }
+@media (max-width: 760px) { header h1 { width: auto; flex: 1 0 calc(100% - 180px); padding-left: 4px; } header > * { order: 1; } #gohome, header h1, #setup { order: 0; } }
+@media (max-height: 520px) { #card { padding: 14px 18px; gap: 5px; left: max(16px, env(safe-area-inset-left)); width: 310px; } #card h1 { font-size: 32px; } #card label { margin-top: 0; } #card .primary { min-height: 48px; margin-top: 4px; } #card select, #card div button { min-height: 42px; } #menu { padding: 16px; } #menu button { min-height: 46px; } #panel { max-height: calc(100vh - 160px); overflow: auto; top: 58px; } #map { width: 100px; height: 100px; } .thumbs #map { left: calc(max(14px, env(safe-area-inset-left)) + 122px); top: 6px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
