@@ -10,6 +10,7 @@ import { surfaceAt } from '../src/core/track.ts';
 import { decodeLayout, encodeLayout } from '../src/core/share.ts';
 import { PIT, inLane } from '../src/core/pits.ts';
 import { APEX, EXIT } from '../src/core/kerbs.ts';
+import { feelOf, motors, steeringWeight } from '../src/core/feel.ts';
 import { axis, pedals, reach } from '../src/core/stick.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
@@ -198,4 +199,20 @@ test('drag sticks: rest is neutral, full travel is reachable, up is throttle and
   assert.equal(reach(200, 264, 800, 64), 1); assert.equal(reach(200, 168, 800, 64), -0.5);
   assert.equal(reach(360, 390, 400, 64), 1); // thumb landed 40 px from the edge
   assert.deepEqual(pedals(0.6), { gas: 0.6, brake: 0 }); assert.deepEqual(pedals(-1), { gas: 0, brake: 1 });
+});
+
+test('feel: steering builds then goes light, and slip, kerbs and brakes each say something', () => {
+  const w = (q: number) => steeringWeight(q);
+  assert.ok(w(0) === 0 && w(0.25) > 0.5 && w(0.4) > 0.95); assert.ok(w(0.9) < w(0.6) && w(1.1) < 0.35 && w(1.3) === 0);
+  const car = new Car(folded), i = Math.round(60 / folded.ds); car.place(60, 50);
+  for (let q = 0; q < 60; q++) car.step({ steer: 0, throttle: 0.3, brake: 0 }, 1 / 240);
+  const calm = feelOf(car), m = motors(calm, 0); assert.ok(calm.front < 0.3 && !calm.kerbL && !calm.kerbR && m.big === 0 && m.small === 0);
+  for (let q = 0; q < 120; q++) car.step({ steer: 1, throttle: 0, brake: 0 }, 1 / 240);
+  const lean = feelOf(car); assert.ok(lean.front > 0.6 && motors(lean, 0).small > 0);
+  car.place(60, 60); for (let q = 0; q < 60; q++) car.step({ steer: 0, throttle: 0, brake: 1 }, 1 / 240);
+  const straight = car.lock; for (let q = 0; q < 60; q++) car.step({ steer: 1, throttle: 0, brake: 1 }, 1 / 240);
+  assert.ok(straight < 0.1 && car.lock > 0.3, `brakes: straight ${straight}, turning ${car.lock}`);
+  // One wheel on a kerb is enough.
+  const k = folded.kerbL.findIndex((v) => v > 0); car.place(k * folded.ds, 40); car.i = k; car.l = folded.half - 0.6;
+  assert.ok(feelOf(car).kerbL && !feelOf(car).kerbR && motors(feelOf(car), 0).big > 0.5); assert.ok(i > 0);
 });

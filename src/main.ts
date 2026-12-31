@@ -21,6 +21,8 @@ import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
 import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
 import { decodeLayout, encodeLayout } from './core/share.ts';
+import { feelOf, talk, type Feel } from './core/feel.ts';
+import { Rumble, canRumble } from './rumble.ts';
 import { axis, pedals, reach } from './core/stick.ts';
 import { Car, autopilot, type Controls } from './core/car.ts';
 import { Carver, GroundMesh } from './world/ground.ts';
@@ -379,7 +381,7 @@ function enterDrive(watch: boolean, s = track.length - 230) {
   chase.set(0, 0, 0); (document.activeElement as HTMLElement)?.blur(); canvas.focus({ preventScroll: true });
 }
 function exitDrive() {
-  freeSticks(); mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
+  freeSticks(); rumble.stop(gamepad()); mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
   camera.near = 5; camera.fov = 50; camera.up.set(0, 1, 0); viewShift(); camera.updateProjectionMatrix();
   // Come out above where you were, so the corner you just drove is the one in view.
   const p = model.root.position, i = car.i;
@@ -396,15 +398,17 @@ function goHome() {
 function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; drawChart(); overview(); }
 // Opening the menu pauses the drive; closing it any way but Edit or Home carries on.
 const menu = $<HTMLDialogElement>('menu');
-function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); menu.showModal(); }
+function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); rumble.stop(gamepad()); $('buzz').hidden = !canRumble(gamepad()); menu.showModal(); }
 menu.addEventListener('close', () => { if (mode === 'drive') { sound.level(); canvas.focus({ preventScroll: true }); } });
 menu.addEventListener('click', (e) => { if (e.target === menu) menu.close(); }); // tap outside
 function nextView() { view = (view + 1) % (props.stands.length ? 4 : 3); fixedStand = seat = -1; chase.set(0, 0, 0); }
 function setAuto(on: boolean) { auto = on; $('auto').setAttribute('aria-pressed', String(on)); }
 function say(t: string) { const e = $('tip'); e.textContent = t; e.classList.remove('off'); note = performance.now() + 6500; }
 
+const gamepad = () => navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
+const rumble = new Rumble();
 function input(dt: number): Controls {
-  const pad = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
+  const pad = gamepad();
   const L = keys.has('ArrowLeft') || keys.has('KeyA'), R = keys.has('ArrowRight') || keys.has('KeyD');
   let gas = +(keys.has('ArrowUp') || keys.has('KeyW')), brake = +(keys.has('ArrowDown') || keys.has('KeyS') || keys.has('Space'));
   let want = +L - +R;
@@ -477,6 +481,16 @@ function driveCamera(dt: number) {
   }
   camera.updateProjectionMatrix();
 }
+// The sticks show the grip you are using: pale, amber near the limit, red and shaking past it.
+function showGrip(f: Feel) {
+  const tint = (v: number) => (v < 1 ? `color-mix(in srgb, #ffa51f ${Math.round(talk(v) * 100)}%, #f3f0e6)` : '#ff4530');
+  const steer = Math.max(f.front, f.rear), pedal = Math.max(f.lock, f.spin * 0.99) > 0.02 ? 0.5 + Math.max(f.lock * 0.75, f.spin * 0.49) : 0, kerb = f.kerbL || f.kerbR ? 1 : 0;
+  const shake = (on: number) => (calm || !on ? '0px' : `${((Math.random() - 0.5) * 10 * on).toFixed(1)}px`), rough = Math.max(kerb * 0.8, f.rough);
+  const set = (id: string, v: number) => { const e = $(id).firstElementChild as HTMLElement; e.style.background = tint(v); e.style.marginTop = `calc(-29px + ${shake(Math.max(rough, v >= 1 ? 0.8 : 0))})`; };
+  set('stickL', steer); set('stickR', pedal); set('stickM', Math.max(steer, pedal));
+  // The wheel in your hands goes heavy, then light and nervous, and kicks on kerbs.
+  if (!calm) model.wheel.rotation.z += (Math.random() - 0.5) * (rough * 0.09 + (f.front > 1 ? 0.06 : 0) + f.hit * 0.3);
+}
 let pitted = false;
 function drive(dt: number) {
   acc = Math.min(acc + dt, 0.1); const h = 1 / 240; let c: Controls = { steer: 0, throttle: 0, brake: 0 }, hit = 0;
@@ -491,7 +505,8 @@ function drive(dt: number) {
   car.hit = hit;
   if (car.inPit !== pitted) { pitted = car.inPit; if (pitted) say('Pit limiter on: 80 km/h until the end of the wall.'); }
   placeCar(); driveCamera(dt); shadowAround(model.root.position, 75);
-  sound.update(car.rpm, car.throttle, car.speed, car.slip, car.surface === 'road' ? 0 : car.surface === 'asphalt' ? 0.15 : car.surface === 'kerb' ? 0.7 : 1);
+  const f = feelOf(car); sound.update(car.rpm, car.throttle, f); showGrip(f);
+  if (!auto) rumble.update(f, gamepad(), document.body.classList.contains('thumbs')); else rumble.stop(gamepad());
   $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = String(car.gear);
   $('brk').style.setProperty('--v', String(car.brake)); $('thr').style.setProperty('--v', String(car.throttle));
   $('lap').textContent = fmt(lapTime);
@@ -545,6 +560,7 @@ addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', 
 const press = (id: string, fn: () => void) => { $(id).addEventListener('click', () => { fn(); if (mode === 'drive') ($(id) as HTMLElement).blur(); }); };
 press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('open', openMenu);
 press('hdrive', () => enterDrive(false)); press('hwatch', () => enterDrive(true)); press('hedit', goEdit); press('gohome', goHome);
+press('buzz', () => { rumble.on = !rumble.on; $('buzz').textContent = `Rumble: ${rumble.on ? 'on' : 'off'}`; });
 press('resume', () => menu.close()); press('medit', () => { exitDrive(); menu.close(); }); press('mhome', () => { goHome(); menu.close(); });
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });
 press('undo', () => travel(undoStack, redoStack)); press('redo', () => travel(redoStack, undoStack));

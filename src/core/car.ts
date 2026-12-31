@@ -15,6 +15,8 @@ export class Car {
   z = 0; along = 0;
   ax = 0; ay = 0; az = G;
   gear = 1; rpm = 5000;
+  front = 0; rear = 0;       // slip angle as a share of the angle where grip peaks
+  lock = 0; spin = 0;        // how far brake or throttle asks for more than the tyres have, 0..1
   slip = 0; surface: Under = 'road';
   hit = 0;                   // impact speed this step
   throttle = 0; brake = 0;
@@ -76,7 +78,7 @@ export class Car {
 
     const af = this.steer - Math.atan2(this.vy + CAR.a * this.yaw, v);
     const ar = -Math.atan2(this.vy - CAR.b * this.yaw, v);
-    this.slip = Math.max(Math.abs(af), Math.abs(ar)) / PEAK_SLIP;
+    this.front = Math.abs(af) / PEAK_SLIP; this.rear = Math.abs(ar) / PEAK_SLIP; this.slip = Math.max(this.front, this.rear);
     const tyre = (q: number) => Math.sin(CAR.tyreC * Math.atan(CAR.tyreB * q));
 
     // Traction control and ABS leave the tyre whatever the corner is using.
@@ -84,6 +86,8 @@ export class Car {
     const drive = Math.min((CAR.power / Math.max(v, 12)) * c.throttle, muR * nr * room(ar) * 0.95);
     const bf = Math.min(c.brake * muF * nf, muF * nf * Math.max(0.12, room(af)) * 0.97);
     const br = Math.min(c.brake * muR * nr, muR * nr * room(ar) * 0.76);
+    this.lock = clamp(((c.brake * muF * nf) / Math.max(1, bf) - 1.05) / 0.8, 0, 1) * (bf > 0 ? 1 : 0);
+    this.spin = clamp((((CAR.power / Math.max(v, 12)) * c.throttle) / Math.max(1, drive) - 1.05) / 1.5, 0, 1);
     const moving = this.vx > 0.3 ? 1 : 0;
     const fxr = drive - br * moving, fxf = -bf * moving;
     const left = (fx: number, cap: number) => Math.sqrt(Math.max(0.05, 1 - (fx / cap) ** 2));

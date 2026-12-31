@@ -32,7 +32,7 @@ dd small { font: 600 14px Barlow, sans-serif; margin-left: 5px; } .good { color:
 #card h1 { color: var(--ink); text-shadow: none; font-size: 46px; margin: 0; width: auto; } #card p { color: var(--soft); } #card label { font-weight: 600; margin-top: 10px; } #card select { font-size: 17px; border-color: var(--rule); min-height: 46px; max-width: none; width: 100%; }
 #card .primary { min-height: 58px; font-size: 21px; margin-top: 8px; } #card div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #card div button { min-height: 48px; border-color: var(--rule); }
 #menu { margin: auto; border: 0; border-radius: 9px; padding: 22px; width: min(310px, 86vw); background: var(--paper); color: var(--ink); } #menu::backdrop { background: #0b1214a6; } #menu h2 { font: 700 30px/1 "Barlow Condensed", sans-serif; margin-bottom: 14px; }
-#menu button { display: block; width: 100%; min-height: 52px; font-size: 17px; margin-top: 8px; border-color: var(--rule); } #menu .primary { border: 0; }
+#menu button { display: block; width: 100%; min-height: 52px; font-size: 17px; margin-top: 8px; border-color: var(--rule); } #menu .primary { border: 0; } #menu [hidden] { display: none; }
 
 #hud { color: #fff; text-shadow: 0 1px 6px #000b; }
 #times { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 18px; font-variant-numeric: tabular-nums; } #times b { font: 700 46px/1 "Barlow Condensed", sans-serif; } #delta { font: 700 25px "Barlow Condensed", sans-serif; margin-left: 11px; } #delta.good { color: #63e08e; } #delta.bad { color: #ff8a72; } #times small { display: block; font-size: 14px; }
@@ -46,7 +46,7 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
 .stick i { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px; border-radius: 50%; background: #f3f0e6d9; box-shadow: 0 2px 8px #0008; transform: translate(calc(var(--dx, 0) * var(--r)), calc(var(--dy, 0) * var(--r))); }
 #stickL { width: 200px; left: calc(max(14px, env(safe-area-inset-left)) + 100px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); }
 #stickR { height: 200px; left: calc(100% - max(22px, env(safe-area-inset-right)) - 46px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); background: linear-gradient(#2f9e5cb0, #11181a73 46% 54%, #c0392bb0); }
-.thumbs #stickL, .thumbs #stickR, .stick.on { display: block; } #stickM { --r: 120px; width: 300px; height: 300px; border-radius: 50%; } .on i { background: #fff; }
+.thumbs #stickL, .thumbs #stickR, .stick.on { display: block; } #stickM { --r: 120px; width: 300px; height: 300px; border-radius: 50%; }
 .thumbs #speedo { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
 @media (max-width: 760px) and (orientation: portrait) { .thumbs #speedo { bottom: calc(max(24px, env(safe-area-inset-bottom)) + 212px); } }
 @media (max-width: 760px) {
