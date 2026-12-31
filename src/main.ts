@@ -469,6 +469,9 @@ function standCamera(dt: number) {
   gaze.lerp(model.root.position, 1 - Math.exp(-14 * dt)); camera.lookAt(gaze);
   camera.fov += (clamp(1500 / Math.max(20, camera.position.distanceTo(gaze)), 9, 52) - camera.fov) * (1 - Math.exp(-5 * dt)); camera.updateProjectionMatrix();
 }
+// The driver's eyes. Framed like a sim's cockpit: about half a metre from the wheel, which starts just below
+// the horizon and takes a quarter of a wide screen. Upright, the view is wider so both hands still fit.
+const WIDE = { y: 0.8, z: 0.04, pitch: -0.09, fov: 58 }, TALL = { y: 0.82, z: 0.12, pitch: -0.1, fov: 75 };
 function driveCamera(dt: number) {
   const t = track, v = car.vx, ease = (r: number) => 1 - Math.exp(-r * dt);
   const f = car.s + 12 + v * 0.55, j = mod(Math.round(f / t.ds), t.n);
@@ -482,9 +485,10 @@ function driveCamera(dt: number) {
   const sx = Math.sin(now * 71) * jit, sy = Math.sin(now * 93 + 1) * jit;
   camera.up.set(0, 1, 0);
   if (view === 0) {
-    eye.set(look.x + sx, 0.83 + look.y + sy, 0.3).applyQuaternion(model.root.quaternion).add(model.root.position);
-    camera.position.copy(eye); Q.setFromEuler(E.set(-0.045 + look.pitch, look.yaw, -look.yaw * 0.12, 'YXZ')); camera.quaternion.copy(model.root.quaternion).multiply(Q);
-    camera.fov += (66 + v * 0.12 - camera.fov) * ease(4);
+    const head = camera.aspect > 1 ? WIDE : TALL;
+    eye.set(look.x + sx, head.y + look.y + sy, head.z).applyQuaternion(model.root.quaternion).add(model.root.position);
+    camera.position.copy(eye); Q.setFromEuler(E.set(head.pitch + look.pitch, look.yaw, -look.yaw * 0.12, 'YXZ')); camera.quaternion.copy(model.root.quaternion).multiply(Q);
+    camera.fov += (head.fov + v * 0.07 - camera.fov) * ease(4);
   } else {
     if (view === 3 && props.stands.length) { standCamera(dt); return; }
     const [back, up, fov] = view === 1 ? [6.6, 2.05, 58] : [30, 24, 48];

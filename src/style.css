@@ -47,8 +47,8 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
 #stickL { width: 200px; left: calc(max(14px, env(safe-area-inset-left)) + 100px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); }
 #stickR { height: 200px; left: calc(100% - max(22px, env(safe-area-inset-right)) - 46px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); background: linear-gradient(#2f9e5cb0, #11181a73 46% 54%, #c0392bb0); }
 .thumbs #stickL, .thumbs #stickR, .stick.on { display: block; } #stickM { --r: 120px; width: 300px; height: 300px; border-radius: 50%; }
-.thumbs #speedo { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
-@media (max-width: 760px) and (orientation: portrait) { .thumbs #speedo { left: auto; right: 16px; transform: none; bottom: auto; top: calc(max(14px, env(safe-area-inset-top)) + 100px); } }
+.thumbs #speedo { right: max(16px, env(safe-area-inset-right)); bottom: auto; top: calc(max(14px, env(safe-area-inset-top)) + 44px); }
+@media (max-width: 760px) and (orientation: portrait) { .thumbs #speedo { right: 16px; top: calc(max(14px, env(safe-area-inset-top)) + 100px); } }
 @media (max-width: 760px) {
   h1 { font-size: 24px; margin: 0; width: 100%; } header { gap: 5px; } header button, header select { padding: 0 9px; font-size: 14px; } header select { flex: 1 1 120px; min-width: 0; max-width: none; text-overflow: ellipsis; }
   footer { left: 8px; right: 8px; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 10px 12px; } #chartwrap { grid-column: 1/-1; grid-row: 1; height: 62px; } dd { font-size: 18px; } dt { font-size: 11px; white-space: nowrap; } dl { gap: 1px 9px; }
@@ -70,6 +70,7 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
   #panel .row { position: sticky; bottom: 0; flex-wrap: nowrap; margin: 6px 0 0; padding: 6px 0 10px; background: var(--paper); } #panel .row button { min-height: 44px; font-size: 14px; flex: 1 0 auto; } #panel .row .primary { flex: 1.5 0 auto; }
   footer { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; padding: 8px 12px; } .corner footer, .setup footer { visibility: hidden; }
   #chartwrap { grid-column: auto; grid-row: auto; height: 74px; } dd { font-size: 18px; } dt { font-size: 11px; white-space: nowrap; } dl { gap: 1px 12px; } #go { flex-direction: row; align-items: center; } #go button { min-width: 0; min-height: 48px; font-size: 14px; } #go .primary { min-height: 48px; font-size: 18px; padding: 0 20px; }
+  nav { max-width: 72vw; gap: 5px; } nav button { padding: 0 9px; font-size: 14px; } #kmh { font-size: 60px; } #gear { font-size: 34px; } #pedals s { height: 48px; } #tip { max-width: 40vw; left: 45%; }
   #warn { top: 56px; } [data-mode=design] #credit { right: 310px; }
 }
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) { .corner #layout, .setup #layout, .corner #share, .setup #share { display: none; } }
