@@ -1,65 +1,91 @@
 import * as THREE from 'three';
 import type { Terrain } from '../core/terrain.ts';
-import { BATTER, BATTER_REACH, StationGrid, isTrap, type Track } from '../core/track.ts';
+import { BATTER, BATTER_REACH, SERVICE, sectionHeight, type Track } from '../core/track.ts';
 import { NOISE } from './glsl.ts';
 
 const CHUNK = 120, NEAR_STEP = 2.5, FAR_STEP = 12, SKIRT = 7;
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export interface GroundSample { h: number; corridor: number; earth: number; gravel: number; dist: number }
+export interface GroundSample { h: number; corridor: number; earth: number; dist: number }
 
 // Landscape height with the road's cuttings and embankments applied.
 export class Carver {
-  private grid: StationGrid;
-  private near: number[] = [];
-  private flatL: Float64Array; private flatR: Float64Array;
-  private trapL: Uint8Array; private trapR: Uint8Array;
+  private flatL: Float64Array; private flatR: Float64Array; private widest: number;
+  private tiles = new Map<number, number[]>();
   readonly track: Track; private terrain: Terrain;
   constructor(track: Track, terrain: Terrain) {
     this.track = track; this.terrain = terrain;
-    this.grid = new StationGrid(track.x, track.y, 30, 2);
-    this.flatL = track.barL.map((v) => v + 1.5) as Float64Array;
-    this.flatR = track.barR.map((v) => v + 1.5) as Float64Array;
-    this.trapL = Uint8Array.from(track.x, (_, i) => +isTrap(track, i, 1));
-    this.trapR = Uint8Array.from(track.x, (_, i) => +isTrap(track, i, -1));
+    this.flatL = track.barL.map((v) => v + SERVICE) as Float64Array;
+    this.flatR = track.barR.map((v) => v + SERVICE) as Float64Array;
+    this.widest = Math.max(...this.flatL, ...this.flatR);
   }
-  touches(cx: number, cy: number, r: number) {
+  // Is any earthworks edge within r of this point?
+  reaches(cx: number, cy: number, r: number) {
     const t = this.track;
-    for (const i of this.grid.near(cx, cy, r, this.near)) if (Math.hypot(t.x[i] - cx, t.y[i] - cy) < r) return true;
+    for (let i = 0; i < t.n; i += 4) if (Math.hypot(t.x[i] - cx, t.y[i] - cy) < r + 5 + Math.max(this.flatL[i], this.flatR[i])) return true;
     return false;
   }
-  sample(x: number, y: number, out: GroundSample): GroundSample {
-    const t = this.track, T = this.terrain.sample(x, y);
-    out.h = T; out.corridor = out.earth = out.gravel = 0; out.dist = 999;
-    let lo = -1e9, hi = 1e9, best = 1e9, bi = -1;
-    for (const i of this.grid.near(x, y, BATTER_REACH, this.near)) {
-      const dx = x - t.x[i], dy = y - t.y[i], d = Math.hypot(dx, dy);
-      if (d > BATTER_REACH) continue;
-      if (d < best) { best = d; bi = i; }
-      const l = -dx * t.ty[i] + dy * t.tx[i], flat = l > 0 ? this.flatL[i] : this.flatR[i];
-      const e = Math.max(0, d - flat) * BATTER, z = t.z[i] + t.camber[i] * Math.max(-flat, Math.min(flat, l));
-      if (z - e > lo) lo = z - e;
-      if (z + e < hi) hi = z + e;
+  private stationsNear(x: number, y: number) {
+    const a = Math.floor(x / 60), b = Math.floor(y / 60), key = (a + 5000) * 20000 + b + 5000;
+    let c = this.tiles.get(key);
+    if (!c) {
+      const t = this.track, cx = (a + 0.5) * 60, cy = (b + 0.5) * 60, far = this.widest + BATTER_REACH + 43; c = [];
+      for (let i = 0; i < t.n; i += 4) {
+        const dx = cx - t.x[i], dy = cy - t.y[i], d = Math.hypot(dx, dy);
+        if (d < far && d < 48 + BATTER_REACH + Math.max(this.flatL[i], this.flatR[i])) c.push(i);
+      }
+      this.tiles.set(key, c);
     }
-    if (bi < 0) return out;
-    out.dist = best;
-    const dx = x - t.x[bi], dy = y - t.y[bi];
-    const l = -dx * t.ty[bi] + dy * t.tx[bi], a = dx * t.tx[bi] + dy * t.ty[bi];
-    const flat = l > 0 ? this.flatL[bi] : this.flatR[bi], al = Math.abs(l);
-    if (best < flat) {
-      const h = t.z[bi] + t.grade[bi] * a + t.camber[bi] * l;
-      out.h = h - 0.4 + 0.34 * ss(t.half + 4.2, t.half + 7.5, al);
+    return c;
+  }
+  sample(x: number, y: number, out: GroundSample): GroundSample {
+    const t = this.track, n = t.n, T = this.terrain.sample(x, y);
+    out.h = T; out.corridor = out.earth = 0; out.dist = 999;
+    let lo = -1e9, hi = 1e9, best = 1e9, bi = -1, gap = 1e9;
+    for (const i of this.stationsNear(x, y)) {
+      const dx = x - t.x[i], dy = y - t.y[i], l = -dx * t.ty[i] + dy * t.tx[i], a = dx * t.tx[i] + dy * t.ty[i];
+      const d = Math.abs(a) < 4.5 ? Math.abs(l) : Math.hypot(dx, dy);
+      const flat = l > 0 ? this.flatL[i] : this.flatR[i], e = d - flat;
+      if (d < best) { best = d; bi = i; }
+      if (e > BATTER_REACH) continue;
+      if (e < gap) gap = e;
+      const rise = Math.max(0, e) * BATTER, z = sectionHeight(t, i, Math.max(-flat, Math.min(flat, l))) + t.grade[i] * Math.max(-4.5, Math.min(4.5, a));
+      if (z - rise > lo) lo = z - rise;
+      if (z + rise < hi) hi = z + rise;
+    }
+    if (bi < 0 || gap > 1e8) return out;
+    let near = 1e18, at = bi;
+    for (let q = -4; q <= 4; q++) { const j = (bi + q + n) % n, e = (x - t.x[j]) ** 2 + (y - t.y[j]) ** 2; if (e < near) { near = e; at = j; } }
+    out.dist = Math.sqrt(near);
+    const dx = x - t.x[at], dy = y - t.y[at];
+    const l = -dx * t.ty[at] + dy * t.tx[at], a = dx * t.tx[at] + dy * t.ty[at];
+    const flat = l > 0 ? this.flatL[at] : this.flatR[at];
+    if (out.dist < flat) {
+      out.h = sectionHeight(t, at, l) + t.grade[at] * a - 0.45 * (1 - ss(flat - SERVICE + 0.4, flat - SERVICE + 3, Math.abs(l)));
       out.corridor = 1;
-      if (l > 0 ? this.trapL[bi] : this.trapR[bi]) out.gravel = ss(t.half + 4, t.half + 5.5, al) * (1 - ss(flat - 2.5, flat - 1, al));
     } else {
       let h = lo <= hi ? Math.min(hi, Math.max(lo, T)) : (lo + hi) / 2;
-      const keep = ss(BATTER_REACH, BATTER_REACH - 18, best);
-      h = T + (h - T) * keep;
+      h = T + (h - T) * ss(BATTER_REACH, BATTER_REACH - 18, gap);
       out.h = h;
-      out.corridor = 1 - ss(0, 5, best - flat);
+      out.corridor = 1 - ss(0, 4, gap);
       out.earth = ss(0.3, 2.2, Math.abs(h - T));
     }
     return out;
+  }
+  // Coarse copy of the finished ground, quick enough for sight lines.
+  coarse(step = 8) {
+    const t = this.track, m = 130, x0 = Math.min(...t.x) - m, y0 = Math.min(...t.y) - m;
+    const w = Math.ceil((Math.max(...t.x) + m - x0) / step) + 1, h = Math.ceil((Math.max(...t.y) + m - y0) / step) + 1, a = new Float32Array(w * h);
+    const s: GroundSample = { h: 0, corridor: 0, earth: 0, dist: 0 };
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) a[j * w + i] = this.sample(x0 + i * step, y0 + j * step, s).h;
+    // Barriers hide what is close behind them.
+    const walls = new Set<number>();
+    for (let i = 0; i < t.n; i += 3) for (const l of [t.barL[i], -t.barR[i]]) walls.add(Math.round((t.y[i] + t.tx[i] * l - y0) / step) * w + Math.round((t.x[i] - t.ty[i] * l - x0) / step));
+    for (const o of walls) if (o >= 0 && o < a.length) a[o] += 1.1;
+    return (x: number, y: number) => {
+      const u = Math.min(w - 1.001, Math.max(0, (x - x0) / step)), v = Math.min(h - 1.001, Math.max(0, (y - y0) / step)), i = u | 0, j = v | 0, p = u - i, q = v - j, o = j * w + i;
+      return (a[o] * (1 - p) + a[o + 1] * p) * (1 - q) + (a[o + w] * (1 - p) + a[o + w + 1] * p) * q;
+    };
   }
 }
 
@@ -91,7 +117,6 @@ export class GroundMesh {
           vec3 c=mix(forest,fields,open);
           c=mix(c,grassCol(vW.xz,dist),vMix.x);
           c=mix(c,earthCol(vW.xz,vW.y,dist),vMix.y*(1.-vMix.x));
-          c=mix(c,gravelCol(vW.xz,dist),vMix.z);
           diffuseColor.rgb=c;`);
     };
     this.uv = (x, y) => {
@@ -135,7 +160,7 @@ export class GroundMesh {
 
   update(carver: Carver) {
     for (const c of this.chunks) {
-      const near = carver.touches(c.cx, c.cy, CHUNK * 0.71 + BATTER_REACH);
+      const near = carver.reaches(c.cx, c.cy, CHUNK * 0.71 + BATTER_REACH);
       if (!near && !c.fine) continue;
       c.mesh.geometry.dispose();
       c.mesh.geometry = this.build(c.x0, c.y0, near ? NEAR_STEP : FAR_STEP, near ? carver : null);
@@ -145,11 +170,11 @@ export class GroundMesh {
 
   private build(x0: number, y0: number, step: number, carver: Carver | null) {
     const n = Math.round(CHUNK / step), w = n + 3;
-    const s: GroundSample = { h: 0, corridor: 0, earth: 0, gravel: 0, dist: 0 };
+    const s: GroundSample = { h: 0, corridor: 0, earth: 0, dist: 0 };
     const h = new Float32Array(w * w), mix = new Float32Array(w * w * 3);
     for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
       const x = x0 + (i - 1) * step, y = y0 + (j - 1) * step, o = j * w + i;
-      if (carver) { carver.sample(x, y, s); h[o] = s.h; mix[o * 3] = s.corridor; mix[o * 3 + 1] = s.earth; mix[o * 3 + 2] = s.gravel; }
+      if (carver) { carver.sample(x, y, s); h[o] = s.h; mix[o * 3] = s.corridor; mix[o * 3 + 1] = s.earth; }
       else h[o] = this.terrain.sample(x, y);
     }
     // Interior grid plus a ring that hangs down to hide joins between chunk sizes.

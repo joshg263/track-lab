@@ -14,9 +14,17 @@ The app is a browser game-style editor on real elevation data for the Nishiwaki 
 
 - **Shape the lap.** Drag a corner, drag a + to add one, and set each corner's radius, height and banking. The road is fitted to the ground within your slope and digging limits, and the hillside is cut or filled to match.
 - **Drive it.** Cockpit, chase and overhead cameras, with keyboard, gamepad or touch controls. "Drive from here" drops you in just before the corner you are working on. An autopilot will lap for you.
-- **Compare.** Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
+- **Run-off that sizes itself.** On every edit, simulated cars leave the road all round the lap: some lose grip at racing speed, some arrive carrying extra speed after a brake problem. Each slows on the run-off surface until it stops or reaches the barrier. Barriers move out until the hit is survivable, or as far as there is room. You can choose gravel or asphalt per corner.
+- **Grandstands.** Placed where they add the most: corners in view, close action, and parts of the lap no other stand sees. Tap one to see what it sees, or watch a lap from its seats.
+- **Compare. Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
 
 One set of car figures drives both the lap estimate and the car: downforce, drag, engine power, shared tyre grip for turning and braking, and lighter or heavier grip over crests and dips. It is meant to be believable, not a validated model of a real car.
+
+### Run-off: what is regulation and what is ours
+
+From the FIA's [Appendix O (2026)](https://www.fia.com/system/files/documents/appendix_o_2026_published_23122025.pdf), read through search extracts rather than the full document: run-off goes mainly on the outside of corners, typically 30 to 100 m deep depending on approach and cornering speed; it falls away by 3% at most; shallow impacts call for a smooth continuous barrier and steep ones for an energy-absorbing barrier.
+
+Appendix O leaves the sizing itself to simulation, so these are our own assumptions, all in `src/core/runoff.ts`: tyre grip while sliding, deceleration in gravel (1.15 g after a 5 m skim) and on grass, 20% lost braking for the brake-problem case, and a target of 54 km/h into an energy-absorbing barrier. This is a design aid, not a homologation check.
 
 Not built yet: bridges, ghost laps, other sites, and overtaking or flow scoring.
 

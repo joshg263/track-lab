@@ -1,5 +1,5 @@
 import { CAR, G, PEAK_SLIP, WHEELBASE, loadPerKg } from './vehicle.ts';
-import { KERB, isTrap, type Track } from './track.ts';
+import { sectionHeight, surfaceAt, type Track, type Under } from './track.ts';
 
 export interface Controls { steer: number; throttle: number; brake: number } // steer: left positive, -1..1
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -14,7 +14,7 @@ export class Car {
   z = 0; along = 0;
   ax = 0; ay = 0; az = G;
   gear = 1; rpm = 5000;
-  slip = 0; surface: 'road' | 'kerb' | 'grass' | 'gravel' = 'road';
+  slip = 0; surface: Under = 'road';
   hit = 0;                   // impact speed this step
   throttle = 0; brake = 0;
   track: Track;
@@ -45,10 +45,8 @@ export class Car {
     const dx = this.x - t.x[bi], dy = this.y - t.y[bi];
     this.along = dx * t.tx[bi] + dy * t.ty[bi];
     this.l = -dx * t.ty[bi] + dy * t.tx[bi];
-    this.z = t.z[bi] + t.grade[bi] * this.along + t.camber[bi] * this.l;
-    const off = Math.abs(this.l) - t.half;
-    this.surface = off < -0.6 ? 'road' : off < KERB ? 'kerb'
-      : off > 4.5 && isTrap(t, bi, Math.sign(this.l)) ? 'gravel' : 'grass';
+    this.z = sectionHeight(t, bi, this.l) + t.grade[bi] * this.along;
+    this.surface = surfaceAt(t, bi, this.l);
   }
 
   step(c: Controls, dt: number) {
@@ -85,7 +83,7 @@ export class Car {
     const left = (fx: number, cap: number) => Math.sqrt(Math.max(0.05, 1 - (fx / cap) ** 2));
     const fyf = muF * nf * tyre(af) * left(fxf, muF * nf);
     const fyr = muR * nr * tyre(ar) * left(fxr, muR * nr);
-    const soil = this.surface === 'gravel' ? 5.5 * m : this.surface === 'grass' ? 1.6 * m : 0;
+    const soil = this.surface === 'gravel' ? 8 * m : this.surface === 'grass' ? 1.6 * m : 0;
     const resist = CAR.drag * v * v + (CAR.rolling + soil + (c.throttle < 0.05 ? 900 : 0)) * moving;
 
     // Gravity along the slope of the road, split into car axes.

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Terrain } from '../src/core/terrain.ts';
 import { buildTrack, type Track } from '../src/core/track.ts';
-import { RAVINE, fromControlPoints } from '../src/core/layouts.ts';
+import { RAVINE, TERRACES, fromControlPoints } from '../src/core/layouts.ts';
+import { ASSUME, DEPTH_MAX } from '../src/core/runoff.ts';
+import { placeStands } from '../src/core/stands.ts';
+import { surfaceAt } from '../src/core/track.ts';
 import { decodeLayout, encodeLayout } from '../src/core/share.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
@@ -81,6 +84,10 @@ test('hitting the wall never strands the car', () => {
 
 test('shared links round-trip and reject bad input', () => {
   assert.deepEqual(decodeLayout(encodeLayout({ ...RAVINE, name: 'Café 鈴鹿' }), terrain), { ...RAVINE, name: 'Café 鈴鹿' });
+  const picked = structuredClone(TERRACES); picked.corners[2].surf = 'gravel'; picked.stands = 11;
+  assert.deepEqual(decodeLayout(encodeLayout(picked), terrain), picked);
+  const old = [1, 'Old', 14, 30, 14, RAVINE.corners.map((c) => [c.x, c.y, c.r, c.bank, c.dz])];
+  assert.equal(decodeLayout(btoa(JSON.stringify(old)), terrain)?.stands, 7);
   for (const bad of ['', 'nope', '%%%', btoa('[1,"x"]'), btoa('[1,"x",14,30,14,[[0,0,"a",0,0],[1,1,1,1,1],[2,2,2,2,2],[3,3,3,3,3]]]'), btoa('[1,"x",14,30,14,[[99999,0,20,0,0],[1,1,20,1,1],[2,2,20,2,2],[3,3,20,3,3]]]')]) assert.equal(decodeLayout(bad, terrain), null);
 });
 
@@ -92,4 +99,46 @@ test('braking hard while turning on keys does not spin the car', () => {
     for (let i = 0; i < 240; i++) { car.step({ steer: Math.floor(i / 60) % 2 ? -1 : 1, throttle: 1 - brake, brake }, 1 / 240); if (car.vx > 8 && !car.hit) worst = Math.max(worst, Math.abs(Math.atan2(car.vy, car.vx))); }
     assert.ok(worst < 0.4, `slid ${worst.toFixed(2)} rad from ${v} m/s, brake ${brake}`);
   }
+});
+
+let folded: Track;
+test('Terraces: folded lap that drives, with room for its run-off', () => {
+  folded = buildTrack(TERRACES, ground);
+  const r = lap(folded, 260);
+  console.log(r, 'estimate', folded.lapTime);
+  assert.equal(folded.crossing, null); assert.ok(folded.profileOk);
+  assert.equal(r.hits, 0); assert.equal(r.off, 0);
+  assert.ok(Math.abs(r.time / folded.lapTime - 1) < 0.08);
+  assert.deepEqual(folded.runoff!.corners.filter((c) => !c.ok), []);
+});
+
+test('run-off follows approach speed, stays in range and never overlaps the track', () => {
+  const big = folded.runoff!.corners;
+  for (const c of big) { assert.ok(c.have <= DEPTH_MAX + 1); assert.ok(c.hit <= ASSUME.absorb * 1.1); }
+  // Same corner, much slower arrival: a kink just before the first turn takes speed off.
+  const slow = structuredClone(TERRACES); slow.corners.splice(18 + 1, 0, { x: -905, y: 440, r: 20, bank: 0, dz: 0 }, { x: -790, y: 500, r: 20, bank: 0, dz: 0 });
+  const s = buildTrack(slow, ground), a = big.find((c) => c.index === 0)!, b = s.runoff!.corners.find((c) => c.index === 0)!;
+  console.log('turn 1 arriving', a.approach * 3.6, 'needs', a.want, '| arriving', b.approach * 3.6, 'needs', b.want);
+  assert.ok(b.approach < a.approach - 10 && b.want < a.want - 15);
+  for (const t of [ring, folded]) for (let i = 0; i < t.n; i += 5) for (const [bar, side] of [[t.barL[i], 1], [t.barR[i], -1]]) {
+    const x = t.x[i] - t.ty[i] * bar * side, y = t.y[i] + t.tx[i] * bar * side;
+    for (let j = 0; j < t.n; j += 2) assert.ok(Math.hypot(t.x[j] - x, t.y[j] - y) > t.half, `barrier at ${i} is on the track at ${j}`);
+  }
+  assert.equal(surfaceAt(folded, 0, 0), 'road');
+});
+
+test('grandstands sit clear of the barriers and see more on the folded lap', () => {
+  const inside = (x: number, y: number) => terrain.inside(x, y, 40);
+  const mean = [ring, folded].map((t) => {
+    const g = placeStands(t, ground, inside, 8);
+    assert.equal(g.filter((q) => q.main).length, 1); assert.ok(g.length >= 6);
+    for (const q of g) for (let i = 0; i < t.n; i += 3) {
+      const l = -(q.x - t.x[i]) * t.ty[i] + (q.y - t.y[i]) * t.tx[i];
+      assert.ok(Math.hypot(q.x - t.x[i], q.y - t.y[i]) >= (l > 0 ? t.barL[i] : t.barR[i]));
+    }
+    return g.reduce((a, q) => a + q.corners, 0) / g.length;
+  });
+  console.log('corners per seat', mean);
+  assert.ok(mean[1] > mean[0] * 1.5);
+  assert.deepEqual(placeStands(folded, ground, inside, 0), []);
 });

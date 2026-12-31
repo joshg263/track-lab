@@ -14,13 +14,14 @@ import layoutA from '../data/sites/nishiwaki_basin/layouts/layout_a_straight_hai
 import layoutB from '../data/sites/nishiwaki_basin/layouts/layout_b_elevation_sweep.json';
 import layoutC from '../data/sites/nishiwaki_basin/layouts/layout_c_arena.json';
 import version1 from '../data/sites/nishiwaki_basin/layouts/edits/version-1.json';
+import { ASSUME, DEPTH_MIN } from './core/runoff.ts';
 import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
-import { RAVINE, fromControlPoints } from './core/layouts.ts';
+import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
 import { decodeLayout, encodeLayout } from './core/share.ts';
 import { Car, autopilot, type Controls } from './core/car.ts';
 import { Carver, GroundMesh } from './world/ground.ts';
-import { buildRoad, lineAid } from './world/road.ts';
+import { buildRoad, buildRunoff, lineAid } from './world/road.ts';
 import { Props } from './world/props.ts';
 import { buildCar } from './world/carModel.ts';
 import { buildSky, SUN } from './world/sky.ts';
@@ -34,7 +35,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SAVE = 'track-lab:layout';
 
-const PRESETS: Layout[] = [RAVINE, fromControlPoints('Straight and hairpin', layoutA), fromControlPoints('Elevation sweep', layoutB), fromControlPoints('Arena', layoutC), fromControlPoints('Version 1', version1)];
+const PRESETS: Layout[] = [TERRACES, RAVINE, fromControlPoints('Straight and hairpin', layoutA), fromControlPoints('Elevation sweep', layoutB), fromControlPoints('Arena', layoutC), fromControlPoints('Version 1', version1)];
 
 // ---------- scene ----------
 const canvas = $<HTMLCanvasElement>('view');
@@ -59,8 +60,8 @@ scene.add(sun, sun.target);
   scene.environment = pm.fromScene(s, 0, 1, 9000).texture; scene.environmentIntensity = 0.3;
 }
 
-let terrain: Terrain, ground: GroundMesh, props: Props, track: Track, road: THREE.Mesh | undefined, car: Car;
-const model = buildCar(); scene.add(model.root);
+let terrain: Terrain, ground: GroundMesh, props: Props, track: Track, road: THREE.Mesh | undefined, apron: THREE.Group | undefined, car: Car;
+const model = buildCar(scene.environment); scene.add(model.root);
 const sound = new Sound();
 let mode: 'design' | 'drive' = 'design';
 
@@ -73,12 +74,13 @@ function shadowAround(p: THREE.Vector3, size: number) {
 }
 
 // ---------- layout state ----------
-let layout: Layout = copy(RAVINE);
+let layout: Layout = copy(TERRACES);
 let undoStack: Layout[] = [], redoStack: Layout[] = [];
 let selected = -1, lapChange = 0;
 let best: { time: number; at: Float32Array } | null = null;
 
 function rebuild(previous?: number) {
+  clearTimeout(settle);
   track = buildTrack(layout, (x, y) => terrain.sample(x, y));
   lapChange = previous ? track.lapTime - previous : 0;
   best = null;
@@ -86,7 +88,9 @@ function rebuild(previous?: number) {
   ground.update(carver);
   if (road) { scene.remove(road); road.geometry.dispose(); }
   road = buildRoad(track); scene.add(road);
-  props.update(track, carver);
+  if (apron) { scene.remove(apron); apron.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
+  apron = buildRunoff(track); scene.add(apron);
+  props.update(track, carver, layout.stands); stand = -1; drawFence(track);
   car = new Car(track); car.place(track.length - 230);
   drawRibbon(track); placeHandles(track); refreshUi(); drawMap(true);
   $('warn').textContent = track.crossing ? 'The track crosses itself. Bridges aren’t built yet, so move a corner to separate the two sections.'
@@ -108,12 +112,13 @@ function travel(from: Layout[], to: Layout[]) {
 const overlay = new THREE.Group(); scene.add(overlay);
 const ribbonMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
 const ribbon = new THREE.Mesh(new THREE.BufferGeometry(), ribbonMat); ribbon.renderOrder = 5; ribbon.frustumCulled = false; overlay.add(ribbon);
-const CUT = new THREE.Color(0xf07a35), FILL = new THREE.Color(0x4aa3e0), LEVEL = new THREE.Color(0xffffff);
+const CUT = new THREE.Color(0xf07a35), FILL = new THREE.Color(0x4aa3e0), LEVEL = new THREE.Color(0xffffff), SEEN = new THREE.Color(0xffd21f), UNSEEN = new THREE.Color(0x3b4446);
 function drawRibbon(t: Track) {
   const w = t.half * 0.35, m = Math.floor(t.n / 2), pos = new Float32Array((m + 1) * 6), col = new Float32Array((m + 1) * 6), idx: number[] = [], c = new THREE.Color();
   for (let r = 0; r <= m; r++) {
     const i = (r % m) * 2, d = t.z[i] - t.terrain[i];
-    c.copy(LEVEL).lerp(d < 0 ? CUT : FILL, clamp((Math.abs(d) - 1) / 5, 0, 1));
+    const g = stand >= 0 ? props.stands[stand] : null;
+    if (g) c.copy(g.sees[Math.min(g.sees.length - 1, Math.floor((i / t.n) * g.sees.length))] ? SEEN : UNSEEN); else c.copy(LEVEL).lerp(d < 0 ? CUT : FILL, clamp((Math.abs(d) - 1) / 5, 0, 1));
     for (const [q, s] of [[0, 1], [1, -1]]) { pos.set([t.x[i] - t.ty[i] * w * s, t.z[i] + 0.5, -(t.y[i] + t.tx[i] * w * s)], r * 6 + q * 3); col.set([c.r, c.g, c.b], r * 6 + q * 3); }
     if (r < m) idx.push(r * 2, r * 2 + 1, r * 2 + 2, r * 2 + 1, r * 2 + 3, r * 2 + 2);
   }
@@ -132,9 +137,25 @@ function badge(label: string, on: boolean) {
   return t;
 }
 type Handle = THREE.Sprite & { userData: { corner: number; add: boolean } };
+let standMarks: THREE.Sprite[] = [];
 let handles: Handle[] = [];
 const cornerNumber = (i: number) => track.corners.findIndex((c) => c.index === i) + 1;
+function standBadge(on: boolean) {
+  const key = `stand${on}`; let t = textures.get(key);
+  if (!t) {
+    const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d')!;
+    g.fillStyle = on ? '#ffd21f' : '#1b2222'; g.beginPath(); g.roundRect(8, 8, 80, 80, 14); g.fill(); g.lineWidth = 5; g.strokeStyle = on ? '#1b2222' : '#f3f0e6'; g.stroke();
+    g.fillStyle = on ? '#1b2222' : '#f3f0e6'; g.beginPath(); g.moveTo(22, 72); for (const [x, y] of [[22, 58], [38, 58], [38, 45], [54, 45], [54, 32], [74, 32], [74, 72]]) g.lineTo(x, y); g.fill();
+    t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; textures.set(key, t);
+  }
+  return t;
+}
+function placeStandMarks() {
+  if (standMarks.length !== props.stands.length) { standMarks.forEach((s) => { overlay.remove(s); s.material.dispose(); }); standMarks = props.stands.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, sizeAttenuation: false, fog: false, toneMapped: false })); s.scale.setScalar(0.03); s.renderOrder = 7; overlay.add(s); return s; }); }
+  props.stands.forEach((g, i) => { const s = standMarks[i]; s.position.set(g.x - Math.cos(g.face) * 7, g.h + 14, -(g.y - Math.sin(g.face) * 7)); s.material.map = standBadge(i === stand); s.material.needsUpdate = true; });
+}
 function placeHandles(t: Track) {
+  if (t === track) placeStandMarks();
   const n = layout.corners.length;
   const spot = (s: number) => { const i = mod(Math.round(s / t.ds), t.n); return new THREE.Vector3(t.x[i], t.z[i] + 1, -t.y[i]); };
   if (handles.length !== n * 2) {
@@ -153,6 +174,21 @@ function placeHandles(t: Track) {
   }
 }
 
+// Barrier line, coloured by how hard a car would reach it. Shown live while you edit.
+const fenceLine = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.95, fog: false, toneMapped: false }));
+fenceLine.renderOrder = 6; fenceLine.frustumCulled = false; overlay.add(fenceLine);
+const SAFE = new THREE.Color(0xf3f0e6), HARD = new THREE.Color(0xff3b22);
+function drawFence(t: Track) {
+  const pos: number[] = [], col: number[] = []; if (!t.runoff) return;
+  for (const [r, side] of [[t.runoff.left, 1], [t.runoff.right, -1]] as const) for (let i = 0; i < t.n; i += 3) {
+    let hard = 0; for (let d = -8; d <= 8; d++) hard = Math.max(hard, r.hit[mod(i + d, t.n)]);
+    const c = hard > ASSUME.absorb * 1.1 ? HARD : SAFE;
+    for (const j of [i, (i + 3) % t.n]) { const l = r.bar[j] * side; pos.push(t.x[j] - t.ty[j] * l, t.z[j] + 2, -(t.y[j] + t.tx[j] * l)); col.push(c.r, c.g, c.b); }
+  }
+  fenceLine.geometry.dispose(); const g = (fenceLine.geometry = new THREE.BufferGeometry());
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); fenceLine.visible = true;
+}
+
 // ---------- pointer editing ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 let drag: { id: number; corner: number; before: Layout; sx: number; sy: number; moved: boolean; from: { x: number; y: number }; origin: Corner; pending: boolean; height: number } | null = null;
@@ -166,6 +202,11 @@ function pick(e: PointerEvent): Handle | null {
   }
   return bestH;
 }
+function pickMark(e: PointerEvent) {
+  const v = new THREE.Vector3(); let b = -1, bd = e.pointerType === 'touch' ? 26 : 17;
+  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); if (v.z > 1) return; const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY); if (d < bd) { bd = d; b = i; } });
+  return b;
+}
 function onPlane(e: PointerEvent, h: number) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); ray.setFromCamera(ndc, camera);
   const o = ray.ray.origin, d = ray.ray.direction; if (d.y > -0.02) return null;
@@ -173,7 +214,7 @@ function onPlane(e: PointerEvent, h: number) {
 }
 canvas.addEventListener('pointerdown', (e) => {
   if (mode !== 'design' || drag || e.button !== 0) return;
-  const h = pick(e); if (!h) return;
+  const h = pick(e); if (!h) { const m = pickMark(e); if (m >= 0) { pickStand(m); e.stopImmediatePropagation(); } return; }
   const before = copy(layout); let corner = h.userData.corner;
   const from = onPlane(e, h.position.y); if (!from) return;
   if (h.userData.add) {
@@ -184,7 +225,7 @@ canvas.addEventListener('pointerdown', (e) => {
   orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
 }, { capture: true });
 canvas.addEventListener('pointermove', (e) => {
-  if (!drag) { if (mode === 'design' && e.pointerType === 'mouse' && !e.buttons) canvas.style.cursor = pick(e) ? 'grab' : ''; return; }
+  if (!drag) { if (mode === 'design' && e.pointerType === 'mouse' && !e.buttons) canvas.style.cursor = pick(e) ? 'grab' : pickMark(e) >= 0 ? 'pointer' : ''; return; }
   if (e.pointerId !== drag.id) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
   drag.moved = true;
@@ -194,10 +235,12 @@ canvas.addEventListener('pointermove', (e) => {
   c.y = clamp(drag.origin.y + p.y - drag.from.y, terrain.minY + m, terrain.maxY - m);
   preview();
 });
-let previewing = false;
+let previewing = false, settle = 0;
 function preview() {
   if (previewing) return; previewing = true;
-  requestAnimationFrame(() => { previewing = false; if (mode !== 'design') return; const t = buildTrack(layout, (x, y) => terrain.sample(x, y), true); drawRibbon(t); placeHandles(t); });
+  requestAnimationFrame(() => { previewing = false; if (mode !== 'design') return; const t = buildTrack(layout, (x, y) => terrain.sample(x, y), true); drawRibbon(t); placeHandles(t); fenceLine.visible = false;
+    // Pause mid-drag and the run-off is worked out for the shape as it stands.
+    clearTimeout(settle); settle = window.setTimeout(() => { if (mode !== 'design') return; const full = buildTrack(layout, (x, y) => terrain.sample(x, y)); drawFence(full); if (selected >= 0) runoffNote(full); }, 110); });
 }
 const drop = (e: PointerEvent) => {
   if (!drag || e.pointerId !== drag.id) return;
@@ -206,7 +249,8 @@ const drop = (e: PointerEvent) => {
 };
 canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop);
 
-function select(i: number, quiet = false) { selected = i; if (!quiet) placeHandles(track); buildPanel(); drawChart(); }
+function pickStand(i: number) { stand = i; selected = -1; drawRibbon(track); placeHandles(track); buildPanel(); drawChart(); }
+function select(i: number, quiet = false) { selected = i; if (stand >= 0) { stand = -1; drawRibbon(track); } if (!quiet) placeHandles(track); buildPanel(); drawChart(); }
 function removeSelected() {
   if (selected < 0 || layout.corners.length <= 4) return;
   const b = copy(layout); layout.corners.splice(selected, 1); selected = -1; commit(b);
@@ -222,8 +266,17 @@ function slider(host: HTMLElement, label: string, value: number, min: number, ma
   host.append(l);
 }
 function button(host: HTMLElement, text: string, fn: () => void, cls = '') { const b = document.createElement('button'); b.textContent = text; b.className = cls; b.onclick = fn; host.append(b); return b; }
+function runoffNote(t: Track) {
+  const e = document.getElementById('runoff'), q = t.runoff?.corners.find((c) => c.index === selected); if (!e || !q) return;
+  const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`, side = q.left ? 'right' : 'left';
+  e.className = q.ok ? '' : 'bad';
+  e.textContent = q.want < DEPTH_MIN - 5 ? `Run-off: not needed. Cars pass at ${kmh(q.approach)} without turning enough to run wide.`
+    : `Run-off: ${Math.round(q.have)} m of ${q.surface} on the ${side}, for cars arriving at ${kmh(q.approach)}. ${q.hit > 3 ? `Worst case reaches the barrier at ${kmh(q.hit)}.` : 'Cars stop before the barrier.'}${q.ok ? '' : q.want - q.have > 8 ? ' There isn’t room for more here: move the neighbouring track away, or slow the approach.' : ' That is too hard even with the deepest usual run-off: slow the approach, or try the other surface.'}`;
+}
+let stand = -1;
+const standView = () => { const g = props.stands[stand]; enterDrive(true, mod(g.s - 420, track.length)); view = 3; fixedStand = stand; };
 function buildPanel() {
-  const p = $('panel'); p.replaceChildren(); document.body.classList.toggle('corner', selected >= 0);
+  const p = $('panel'); p.replaceChildren(); document.body.classList.toggle('corner', selected >= 0 || stand >= 0);
   const h = document.createElement('h2'), d = document.createElement('p'), row = document.createElement('div'); row.className = 'row';
   p.append(h, d);
   const c = layout.corners[selected];
@@ -231,17 +284,27 @@ function buildPanel() {
     const info = track.corners.find((q) => q.index === selected);
     h.textContent = `Turn ${cornerNumber(selected) || ''}`;
     if (info) d.textContent = `${Math.round(info.speed * 3.6)} km/h at the slowest point`;
+    const note = document.createElement('p'); note.id = 'runoff'; p.append(note); runoffNote(track);
     slider(p, 'Radius', c.r, 14, 320, 2, (v) => `${v} m`, (v) => (c.r = v));
     slider(p, 'Raise or lower', c.dz, -25, 25, 1, (v) => `${v > 0 ? '+' : ''}${v} m`, (v) => (c.dz = v));
     slider(p, 'Banking', c.bank, 0, 14, 1, (v) => `${v}°`, (v) => (c.bank = v));
+    const l = document.createElement('label'), s = document.createElement('select'); l.append('Run-off surface', s); l.className = 'pick';
+    const auto = track.runoff!.corners.find((q) => q.index === selected)!.surface;
+    s.add(new Option(c.surf ? 'Automatic' : `Automatic (${auto})`, '')); s.add(new Option('Gravel', 'gravel')); s.add(new Option('Asphalt', 'asphalt')); s.value = c.surf ?? '';
+    s.onchange = () => { const b = copy(layout); if (s.value) c.surf = s.value as 'gravel' | 'asphalt'; else delete c.surf; commit(b); }; p.append(l);
     button(row, 'Drive from here', () => { const s = track.vertexS[selected]; enterDrive(false, mod(s - 260, track.length)); }, 'primary');
     button(row, 'Delete', removeSelected).disabled = layout.corners.length <= 4;
     button(row, 'Done', () => select(-1));
+  } else if (props.stands[stand]) {
+    const g = props.stands[stand]; h.textContent = g.main ? 'Main grandstand' : `Grandstand ${stand + 1}`;
+    d.textContent = `Sees ${g.corners} of ${track.corners.length} corners and ${Math.round(g.share * 100)}% of the lap. The yellow stretches are in view.`;
+    button(row, 'Watch from here', standView, 'primary'); button(row, 'Done', () => pickStand(-1));
   } else {
-    h.textContent = 'Whole track'; d.textContent = 'Drag a number to move a corner, or a + to add one.';
+    h.textContent = 'Whole track'; d.textContent = 'Drag a number to move a corner, or a + to add one. Tap a grandstand to see its view.';
     slider(p, 'Track width', layout.width, 10, 20, 1, (v) => `${v} m`, (v) => (layout.width = v));
     slider(p, 'Deepest dig', layout.dig, 0, 60, 2, (v) => `${v} m`, (v) => (layout.dig = v));
     slider(p, 'Steepest slope', layout.grade, 5, 20, 1, (v) => `${v}%`, (v) => (layout.grade = v));
+    slider(p, 'Grandstands', layout.stands, 0, 14, 1, (v) => String(v), (v) => (layout.stands = v));
   }
   if (row.children.length) p.append(row);
 }
@@ -251,6 +314,10 @@ function refreshUi() {
   stat('Lap estimate', fmt(track.lapTime), Math.abs(lapChange) > 0.04 ? `${lapChange > 0 ? '+' : '−'}${Math.abs(lapChange).toFixed(1)}` : '', lapChange < 0 ? 'good' : 'bad');
   stat('Length', `${(track.length / 1000).toFixed(2)} km`);
   stat('Top speed', `${Math.round(track.topSpeed * 3.6)} km/h`);
+  const seats = props.stands, seen = seats.length ? seats.reduce((a, g) => a + g.corners, 0) / seats.length : 0;
+  stat('Corners in view', seats.length ? seen.toFixed(1) : '–');
+  const short = track.runoff!.corners.filter((q) => !q.ok).length;
+  stat('Run-off', short ? `${short} too short` : 'All clear');
   stat('Earth moved', `${((track.cut + track.fill) / 1e6).toFixed(2)}M m³`);
   $<HTMLButtonElement>('undo').disabled = !undoStack.length; $<HTMLButtonElement>('redo').disabled = !redoStack.length;
   const sel = $<HTMLSelectElement>('layout'); sel.replaceChildren();
@@ -284,12 +351,14 @@ orbit.addEventListener('start', () => (fly = null));
 const keys = new Set<string>();
 const touch = { left: false, right: false, brake: false, gas: false };
 let auto = false, view = 0, steerIn = 0, lapTime = 0, timing = false, valid = true, acc = 0, roll = 0;
+let fixedStand = -1, seat = -1, seatHold = 0;
 let rec = new Float32Array(1), lastS = 0, note = 0, shake = 0;
 const look = { yaw: 0, x: 0, y: 0, pitch: 0 };
 const chase = new THREE.Vector3();
 
 function enterDrive(watch: boolean, s = track.length - 230) {
   if (track.crossing) { $('warn').textContent = 'Separate the crossing sections before driving. Bridges aren’t built yet.'; return; }
+  fixedStand = seat = -1; if (view === 3) view = 0;
   mode = 'drive'; sun.castShadow = true; document.body.dataset.mode = 'drive'; overlay.visible = false; orbit.enabled = false; canvas.style.cursor = '';
   setAuto(watch); car.place(s); timing = false; lapTime = 0; lastS = car.s; acc = 0; steerIn = 0;
   rec = new Float32Array(track.n).fill(NaN); camera.near = 0.2; viewShift(); camera.updateProjectionMatrix();
@@ -307,6 +376,7 @@ function exitDrive() {
   let bi = -1, bd = 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
   select(bi); orbit.update();
 }
+function nextView() { view = (view + 1) % (props.stands.length ? 4 : 3); fixedStand = seat = -1; chase.set(0, 0, 0); }
 function setAuto(on: boolean) { auto = on; $('auto').setAttribute('aria-pressed', String(on)); }
 function say(t: string) { const e = $('tip'); e.textContent = t; e.classList.remove('off'); note = performance.now() + 6500; }
 
@@ -336,7 +406,22 @@ function placeCar() {
   M.makeBasis(Rt, U, F.clone().negate());
   model.root.quaternion.setFromRotationMatrix(M); model.root.position.set(car.x, car.z, -car.y);
   model.body.rotation.z = car.ay * 0.00035; model.body.rotation.x = -car.ax * 0.0003;
-  model.spin(roll, car.steer); model.wheel.rotation.z = clamp(car.steer * 7, -1.7, 1.7); model.display(car.gear, car.vx * 3.6, car.rpm);
+  model.spin(roll, car.steer); model.wheel.rotation.z = clamp(car.steer * 7, -1.7, 1.7); model.cockpit(mode === 'drive' && view === 0); model.braking(car.brake > 0.1); model.display(car.gear, car.vx * 3.6, car.rpm);
+}
+// From the seats: stay with one grandstand, or cut to whichever has the best view of the car.
+const gaze = new THREE.Vector3();
+function standCamera(dt: number) {
+  const all = props.stands, bin = (g: (typeof all)[0]) => g.sees[Math.min(g.sees.length - 1, Math.floor((car.i / track.n) * g.sees.length))];
+  const far = (g: (typeof all)[0]) => Math.hypot(g.x - car.x, g.y - car.y); seatHold -= dt;
+  if (fixedStand >= 0) { if (seat !== fixedStand) { seat = fixedStand; gaze.copy(model.root.position); } }
+  else if (seat < 0 || !all[seat] || (seatHold < 0 && (!bin(all[seat]) || far(all[seat]) > 330))) {
+    let b = -1, bd = Infinity; all.forEach((g, i) => { const d = far(g) + (bin(g) ? 0 : 600); if (d < bd) { bd = d; b = i; } });
+    if (b !== seat) { seat = b; seatHold = 2.5; gaze.copy(model.root.position); }
+  }
+  const g = all[seat], up = 8; camera.up.set(0, 1, 0);
+  camera.position.set(g.x - Math.cos(g.face) * up * 1.3, g.h + up + 2, -(g.y - Math.sin(g.face) * up * 1.3));
+  gaze.lerp(model.root.position, 1 - Math.exp(-14 * dt)); camera.lookAt(gaze);
+  camera.fov += (clamp(1500 / Math.max(20, camera.position.distanceTo(gaze)), 9, 52) - camera.fov) * (1 - Math.exp(-5 * dt)); camera.updateProjectionMatrix();
 }
 function driveCamera(dt: number) {
   const t = track, v = car.vx, ease = (r: number) => 1 - Math.exp(-r * dt);
@@ -345,7 +430,7 @@ function driveCamera(dt: number) {
   look.yaw += (clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) * 0.55, -0.42, 0.42) - look.yaw) * ease(5);
   const g = calm ? 0 : 1;
   look.x += (car.ay * 0.0011 * g - look.x) * ease(9); look.pitch += (-car.ax * 0.0005 * g - look.pitch) * ease(9); look.y += ((9.8 - car.az) * 0.0007 * g - look.y) * ease(9);
-  const rough = car.surface === 'road' ? 0.12 : car.surface === 'kerb' ? 1 : 1.5;
+  const rough = car.surface === 'road' ? 0.12 : car.surface === 'asphalt' ? 0.3 : car.surface === 'kerb' ? 1 : 1.5;
   shake = Math.max(shake * Math.exp(-7 * dt), Math.min(1, car.hit / 12) * 3);
   const jit = g * (rough * Math.min(1, v / 60) + shake) * 0.006, now = performance.now() / 1000;
   const sx = Math.sin(now * 71) * jit, sy = Math.sin(now * 93 + 1) * jit;
@@ -355,6 +440,7 @@ function driveCamera(dt: number) {
     camera.position.copy(eye); Q.setFromEuler(E.set(-0.045 + look.pitch, look.yaw, -look.yaw * 0.12, 'YXZ')); camera.quaternion.copy(model.root.quaternion).multiply(Q);
     camera.fov += (66 + v * 0.12 - camera.fov) * ease(4);
   } else {
+    if (view === 3 && props.stands.length) { standCamera(dt); return; }
     const [back, up, fov] = view === 1 ? [6.6, 2.05, 58] : [30, 24, 48];
     aim.set(-Math.cos(car.heading + look.yaw * 0.5), 0, Math.sin(car.heading + look.yaw * 0.5)).multiplyScalar(back).add(model.root.position); aim.y += up - F.y * back * 0.7;
     if (chase.lengthSq() === 0 || chase.distanceTo(aim) > 60) chase.copy(aim);
@@ -376,7 +462,7 @@ function drive(dt: number) {
   }
   car.hit = hit;
   placeCar(); driveCamera(dt); shadowAround(model.root.position, 75);
-  sound.update(car.rpm, car.throttle, car.speed, car.slip, car.surface === 'road' ? 0 : car.surface === 'kerb' ? 0.7 : 1);
+  sound.update(car.rpm, car.throttle, car.speed, car.slip, car.surface === 'road' ? 0 : car.surface === 'asphalt' ? 0.15 : car.surface === 'kerb' ? 0.7 : 1);
   $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = String(car.gear);
   $('brk').style.setProperty('--v', String(car.brake)); $('thr').style.setProperty('--v', String(car.throttle));
   $('lap').textContent = fmt(lapTime);
@@ -413,14 +499,14 @@ addEventListener('keydown', (e) => {
   if (mode === 'design') {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) travel(redoStack, undoStack); else travel(undoStack, redoStack); }
     else if (!field && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeSelected(); }
-    else if (e.key === 'Escape') select(-1);
+    else if (e.key === 'Escape') { if (stand >= 0) pickStand(-1); else select(-1); }
     return;
   }
   if (e.ctrlKey || e.metaKey) return;
   if (/^Arrow|^Space$/.test(e.code)) e.preventDefault();
   keys.add(e.code); if (e.repeat) return;
   if (e.code === 'Escape') exitDrive();
-  else if (e.code === 'KeyC') view = (view + 1) % 3;
+  else if (e.code === 'KeyC') nextView();
   else if (e.code === 'KeyP') setAuto(!auto);
   else if (e.code === 'KeyR') { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
 });
@@ -429,7 +515,7 @@ const press = (id: string, fn: () => void) => { $(id).addEventListener('click', 
 press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('exit', exitDrive);
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });
 press('undo', () => travel(undoStack, redoStack)); press('redo', () => travel(redoStack, undoStack));
-press('auto', () => setAuto(!auto)); press('cam', () => { view = (view + 1) % 3; });
+press('auto', () => setAuto(!auto)); press('cam', () => { nextView(); });
 press('aid', () => { lineAid.value = lineAid.value ? 0 : 1; $('aid').setAttribute('aria-pressed', String(!!lineAid.value)); });
 press('mute', () => { sound.on = !sound.on; sound.level(); $('mute').setAttribute('aria-pressed', String(sound.on)); });
 press('share', async () => {
@@ -500,9 +586,9 @@ async function init() {
   ground = new GroundMesh(terrain, image, bbox); scene.add(ground.group);
   props = new Props(terrain, open); scene.add(props.group);
   let stored: string | null = null; try { stored = localStorage.getItem(SAVE); } catch { /* private mode */ }
-  layout = decodeLayout(location.hash.slice(1), terrain) ?? decodeLayout(stored ?? '', terrain) ?? copy(RAVINE);
+  layout = decodeLayout(location.hash.slice(1), terrain) ?? decodeLayout(stored ?? '', terrain) ?? copy(TERRACES);
   document.body.dataset.mode = 'design';
   resize(); rebuild(); overview(); requestAnimationFrame(frame);
 }
 init().catch((e) => { console.error(e); $('loading').innerHTML = '<p>The terrain didn’t load. Check your connection and refresh.</p>'; });
-if (import.meta.env.DEV) Object.assign(window, { lab: { get car() { return car; }, get track() { return track; }, get renderer() { return renderer; }, frame: (dt: number) => drive(dt), place: (s: number) => { car.place(s); lastS = car.s; }, handles: () => handles.map((h) => { const v = h.position.clone().project(camera); return { add: h.userData.add, x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; }) } });
+if (import.meta.env.DEV) Object.assign(window, { lab: { get stands() { return props.stands; }, stand: (i: number) => { pickStand(i); }, watch: () => standView(), view: (v: number) => { view = v; }, get camera() { return camera; }, get model() { return model; }, get car() { return car; }, get track() { return track; }, get renderer() { return renderer; }, frame: (dt: number) => drive(dt), place: (s: number) => { car.place(s); lastS = car.s; }, handles: () => handles.map((h) => { const v = h.position.clone().project(camera); return { add: h.userData.add, x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; }) } });

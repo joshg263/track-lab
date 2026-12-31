@@ -1,16 +1,17 @@
 import { fitProfile } from './vertical_profile.js';
 import { buildDriveProfile } from './racing_line.js';
 import { solveLap } from './laptime.ts';
+import { FALL_MAX, RISE_MAX, STRIP, sizeRunoff, type CornerRunoff, type RunoffSide, type Surface } from './runoff.ts';
 
 // A corner is where two straights would meet, plus how it is rounded off.
-export interface Corner { x: number; y: number; r: number; bank: number; dz: number }
-export interface Layout { name: string; width: number; dig: number; grade: number; corners: Corner[] }
+export interface Corner { x: number; y: number; r: number; bank: number; dz: number; surf?: Surface }
+export interface Layout { name: string; width: number; dig: number; grade: number; stands: number; corners: Corner[] }
 export type Ground = (x: number, y: number) => number;
 
 export const KERB = 1.3;
-export const RUNOFF = 15;       // barrier distance beyond the track edge when there is room
 export const BATTER = 0.7;      // side slope of cuttings and embankments
-export const BATTER_REACH = 80;
+export const BATTER_REACH = 60; // how far a cutting may run beyond the flat ground
+export const SERVICE = 6;       // flat strip behind the barrier
 
 export interface CornerInfo { index: number; s: number; radius: number; speed: number; left: boolean }
 export interface Track {
@@ -19,6 +20,7 @@ export interface Track {
   tx: Float64Array; ty: Float64Array;      // unit tangent; left normal is (-ty, tx)
   k: Float64Array; kv: Float64Array; grade: Float64Array; camber: Float64Array;
   barL: Float64Array; barR: Float64Array;  // barrier distance from the centreline
+  runoff: { left: RunoffSide; right: RunoffSide; corners: CornerRunoff[] } | null;
   line: Float64Array; lineK: Float64Array; speed: Float64Array; speedAt: Float64Array;
   lapTime: number; topSpeed: number;
   corners: CornerInfo[]; vertexS: number[]; vertexR: number[];
@@ -226,44 +228,6 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false): Track
   const camber = smooth(Float64Array.from(k, (q, i) => -Math.tan(((bank[i] + 1.2) * Math.PI) / 180) * Math.max(-1, Math.min(1, q * 90))), 6);
 
   const half = layout.width / 2;
-  const grid = new StationGrid(x, y, 20, 2);
-  const near: number[] = [];
-  const far = Math.round(70 / ds);
-  const barrier = (side: 1 | -1) => {
-    const b = new Float64Array(n).fill(half + RUNOFF);
-    if (quick) return b;
-    for (let i = 0; i < n; i++) {
-      const nx = -ty[i] * side, ny = tx[i] * side;
-      let lim = half + RUNOFF;
-      if (k[i] * side > 0.002) lim = Math.min(lim, Math.max(half + 2, 0.7 / Math.abs(k[i])));
-      grid.near(x[i], y[i], 2 * (half + RUNOFF) + 4, near);
-      for (let l = half + 2; l < lim; l += 1) {
-        const px = x[i] + nx * l, py = y[i] + ny * l;
-        let hit = false;
-        for (const j of near) {
-          const arc = Math.abs(i - j);
-          if (Math.min(arc, n - arc) < far) continue;
-          if (Math.hypot(px - x[j], py - y[j]) < l + 1.5) { hit = true; break; }
-        }
-        if (hit) { lim = l; break; }
-      }
-      b[i] = Math.max(half + 2, lim);
-    }
-    const mn = new Float64Array(n);
-    for (let i = 0; i < n; i++) { let q = 99; for (let d = -9; d <= 9; d++) q = Math.min(q, b[mod(i + d, n)]); mn[i] = q; }
-    return smooth(mn, 3);
-  };
-  const barL = barrier(1), barR = barrier(-1);
-
-  let cut = 0, fill = 0, maxCut = 0, maxFill = 0, climb = 0, maxGrade = 0;
-  for (let i = 0; i < n; i++) {
-    const d = z[i] - terrain[i], q = Math.abs(d);
-    const vol = (q * (barL[i] + barR[i]) + (q * q) / BATTER) * ds;
-    if (d < 0) { cut += vol; maxCut = Math.max(maxCut, q); } else { fill += vol; maxFill = Math.max(maxFill, q); }
-    climb += Math.max(0, z[(i + 1) % n] - z[i]);
-    maxGrade = Math.max(maxGrade, Math.abs(grade[i]) * 100);
-  }
-
   let line = new Float64Array(n), lineK = k, speed = new Float64Array(n), speedAt = new Float64Array(n), lapTime = 0;
   if (!quick) {
     const pts = Array.from(x, (_, i) => ({ x: x[i], y: y[i], z: z[i], distance: i * ds }));
@@ -286,19 +250,47 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false): Track
     return { index: i, s, radius: 1 / Math.max(peak, 1e-5), speed: slow, left };
   });
 
-  return {
-    n, ds, length, half, x, y, z, terrain, tx, ty, k, kv, grade, camber, barL, barR,
+  const track: Track = {
+    n, ds, length, half, x, y, z, terrain, tx, ty, k, kv, grade, camber, barL: new Float64Array(n).fill(half + 10), barR: new Float64Array(n).fill(half + 10),
     line, lineK, speed, speedAt, lapTime, topSpeed: Math.max(...speed),
-    corners, vertexS, vertexR: raw.radius, cut, fill, maxCut, maxFill, climb, maxGrade,
-    profileOk: maxGrade <= layout.grade + 0.5, crossing: findCrossing(x, y),
+    corners, vertexS, vertexR: raw.radius, cut: 0, fill: 0, maxCut: 0, maxFill: 0, climb: 0, maxGrade: 0, runoff: null,
+    profileOk: true, crossing: findCrossing(x, y),
   };
+  if (!quick) {
+    track.runoff = sizeRunoff(track, (i) => layout.corners[i].surf ?? null);
+    track.barL = track.runoff.left.bar; track.barR = track.runoff.right.bar;
+  }
+  const { barL, barR } = track;
+  let cut = 0, fill = 0, maxCut = 0, maxFill = 0, climb = 0, maxGrade = 0;
+  for (let i = 0; i < n; i++) {
+    const d = z[i] - terrain[i], q = Math.abs(d);
+    const vol = (q * (barL[i] + barR[i] + 2 * SERVICE) + (q * q) / BATTER) * ds;
+    if (d < 0) { cut += vol; maxCut = Math.max(maxCut, q); } else { fill += vol; maxFill = Math.max(maxFill, q); }
+    climb += Math.max(0, z[(i + 1) % n] - z[i]);
+    maxGrade = Math.max(maxGrade, Math.abs(grade[i]) * 100);
+  }
+
+  Object.assign(track, { cut, fill, maxCut, maxFill, climb, maxGrade, profileOk: maxGrade <= layout.grade + 0.5 });
+  return track;
 }
 
 export const onRoad = (t: Track, l: number) => Math.abs(l) <= t.half + KERB;
 
-// Corners worth a gravel trap: tight enough, on the outside.
-export const isTrap = (t: Track, i: number, side: number) => {
-  let q = 0;
-  for (let d = 0; d <= 30; d += 6) q = Math.max(q, Math.abs(t.k[mod(i - d, t.n)]) * (Math.sign(t.k[mod(i - d, t.n)]) !== side ? 1 : 0));
-  return q > 1 / 160;
-};
+// Height of the finished ground at a lateral offset. Run-off flattens out beyond the kerb: carrying a banked
+// corner's slope outward would build a berm that hides the corner. It never falls faster than Appendix O allows.
+export function sectionHeight(t: Track, i: number, l: number) {
+  const e = t.half + KERB, al = Math.abs(l);
+  if (al <= e) return t.z[i] + t.camber[i] * l;
+  const side = Math.sign(l), out = Math.min(RISE_MAX, Math.max(-FALL_MAX, t.camber[i] * side));
+  return t.z[i] + t.camber[i] * side * e + out * (al - e);
+}
+export type Under = 'road' | 'kerb' | 'grass' | 'gravel' | 'asphalt';
+export function surfaceAt(t: Track, i: number, l: number): Under {
+  const off = Math.abs(l) - t.half;
+  if (off < -0.6) return 'road';
+  if (off < KERB) return 'kerb';
+  const r = l > 0 ? t.runoff?.left : t.runoff?.right;
+  if (!r || off < STRIP) return 'grass';
+  if (off < r.tarOut[i]) return 'asphalt';
+  return off > r.graIn[i] ? 'gravel' : 'grass';
+}

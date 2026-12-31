@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { KERB, type Track } from '../core/track.ts';
+import { KERB, sectionHeight, type Track } from '../core/track.ts';
+import { STRIP } from '../core/runoff.ts';
 import { NOISE } from './glsl.ts';
 
 const mod = (i: number, n: number) => ((i % n) + n) % n;
@@ -63,8 +64,8 @@ export function buildRoad(t: Track) {
     mark(1 - inside, i, arc + 3, arc + 24);
     mark(1 - inside, i, -arc - 22, -arc - 8);
   }
-  // Lateral stations: verge skirt, verge, kerb, asphalt, kerb, verge, skirt.
-  const lat = [w + 5, w + 4.4, w + KERB, w + KERB, w + KERB * 0.5, w, w * 0.5, 0, -w * 0.5, -w, -w - KERB * 0.5, -w - KERB, -w - KERB, -w - 4.4, -w - 5];
+  // Lateral stations: kerb face, kerb, asphalt, kerb, kerb face. Run-off carries on from there.
+  const lat = [w + KERB + 0.1, w + KERB, w + KERB * 0.5, w, w * 0.5, 0, -w * 0.5, -w, -w - KERB * 0.5, -w - KERB, -w - KERB - 0.1];
   const m = lat.length, rows = n + 1;
   const pos = new Float32Array(rows * m * 3), road = new Float32Array(rows * m * 4), info = new Float32Array(rows * m * 4), nor = new Float32Array(rows * m * 3);
   for (let r = 0; r < rows; r++) {
@@ -74,8 +75,8 @@ export function buildRoad(t: Track) {
       const l = lat[q], o = r * m + q, al = Math.abs(l), side = l > 0 ? 0 : 1;
       const kerb = kerbs[side][i];
       let h = t.z[i] + t.camber[i] * l;
-      if (al > w + 4.5) h -= 0.8; else if (al > w + KERB + 0.1) h -= 0.05;
-      else if (al > w + KERB - 0.1 && (q === 3 || q === 11)) h += kerb ? 0.05 : -0.02;
+      if (q === 0 || q === m - 1) h -= 0.12;
+      else if (al > w + KERB - 0.1) h += kerb ? 0.05 : 0.004;
       else if (al > w + 0.1) h += kerb ? 0.045 : -0.01;
       pos[o * 3] = t.x[i] + nx * l; pos[o * 3 + 1] = h; pos[o * 3 + 2] = -(t.y[i] + ny * l);
       const ux = -t.grade[i] * t.tx[i] - t.camber[i] * nx, uy = -t.grade[i] * t.ty[i] - t.camber[i] * ny, ul = Math.hypot(ux, uy, 1);
@@ -96,4 +97,53 @@ export function buildRoad(t: Track) {
   material.side = THREE.DoubleSide;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+// Everything between the kerb and the barrier: grass strip, then asphalt and/or gravel as the sizing asked for.
+const apron = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
+apron.onBeforeCompile = (s) => {
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aRun; varying vec4 vRun; varying vec3 vW;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRun=aRun; vW=(modelMatrix*vec4(position,1.)).xyz;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec4 vRun; varying vec3 vW;${NOISE}`)
+    .replace('#include <map_fragment>', /* glsl */ `
+      // vRun: metres beyond the road edge, metres along, asphalt until, gravel from
+      float off=vRun.x, dist=length(vViewPosition), w=fwidth(off)+.01; vec2 p=vW.xz;
+      float rag=(fbm(p*.6)-.5)*.5;
+      float px=max(fwidth(p.x),fwidth(p.y));
+      vec3 c=grassCol(p,dist);
+      float gr=smoothstep(-w-.12,w+.12,off-vRun.w+rag);
+      float rake=mix(.5+.5*sin(off*9.),.5,smoothstep(.02,.12,px));
+      c=mix(c,gravelCol(p,dist)*(.82+.3*rake),gr);
+      float tar=smoothstep(-w,w,off-${STRIP.toFixed(2)})*(1.-smoothstep(-w,w,off-vRun.z))*step(${(STRIP + 0.6).toFixed(2)},vRun.z);
+      float grain=mix(.5,vnoise(p*40.),1.-smoothstep(.008,.03,px));
+      vec3 a=mix(vec3(.15,.152,.158),vec3(.2,.2,.205),fbm(p*.05))*(.8+.4*grain);
+      float marks=smoothstep(.72,.9,vnoise(vec2(off*1.3+vRun.y*.22,vRun.y*.015)));
+      a*=1.-.35*marks;
+      float edge=smoothstep(-w,w,off-${(STRIP + 0.3).toFixed(2)})*(1.-smoothstep(-w,w,off-${(STRIP + 1.5).toFixed(2)}));
+      a=mix(a,vec3(.03,.13,.24),edge*.85);
+      c=mix(c,a,tar);
+      diffuseColor.rgb=c;`);
+};
+export function buildRunoff(t: Track) {
+  const group = new THREE.Group(); if (!t.runoff) return group;
+  const n = t.n, m = 7, e = t.half + KERB;
+  for (const side of [1, -1]) {
+    const r = side > 0 ? t.runoff.left : t.runoff.right, pos: number[] = [], nor: number[] = [], run: number[] = [], idx: number[] = [];
+    for (let q = 0; q <= n; q++) {
+      const i = q % n, nx = -t.ty[i], ny = t.tx[i];
+      for (let k = 0; k < m; k++) {
+        const al = k === 0 ? e - 0.05 : e + ((r.bar[i] + 3 - e) * k) / (m - 1), l = al * side;
+        pos.push(t.x[i] + nx * l, sectionHeight(t, i, l) - (k === 0 ? 0.02 : 0), -(t.y[i] + ny * l));
+        const out = (sectionHeight(t, i, (e + 5) * side) - sectionHeight(t, i, (e + 1) * side)) / 4 * side;
+        const ux = -t.grade[i] * t.tx[i] - out * nx, uy = -t.grade[i] * t.ty[i] - out * ny, u = Math.hypot(ux, uy, 1);
+        nor.push(ux / u, 1 / u, -uy / u); run.push(al - t.half, q * t.ds, r.tarOut[i], r.graIn[i]);
+      }
+      if (q < n) for (let k = 0; k < m - 1; k++) { const a = q * m + k; if (side < 0) idx.push(a, a + 1, a + m, a + 1, a + m + 1, a + m); else idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('aRun', new THREE.Float32BufferAttribute(run, 4)); g.setIndex(idx);
+    const mesh = new THREE.Mesh(g, apron); mesh.receiveShadow = true; group.add(mesh);
+  }
+  return group;
 }
