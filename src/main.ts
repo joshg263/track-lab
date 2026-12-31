@@ -385,7 +385,7 @@ function exitDrive() {
   const p = model.root.position, i = car.i;
   orbit.target.copy(p); camera.position.set(p.x - track.tx[i] * 330, p.y + 330, p.z + track.ty[i] * 330);
   let bi = -1, bd = 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
-  select(bi); orbit.update();
+  select(bi); drawChart(); orbit.update();
 }
 // The first screen, and where the Home buttons lead: the whole circuit with a few big choices.
 function goHome() {
@@ -393,7 +393,7 @@ function goHome() {
   select(-1); pickStand(-1); document.body.classList.remove('setup');
   mode = 'home'; document.body.dataset.mode = 'home'; overlay.visible = false; orbit.enabled = false; canvas.style.cursor = ''; overview();
 }
-function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; overview(); }
+function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; drawChart(); overview(); }
 // Opening the menu pauses the drive; closing it any way but Edit or Home carries on.
 const menu = $<HTMLDialogElement>('menu');
 function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); menu.showModal(); }
