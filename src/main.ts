@@ -20,7 +20,7 @@ import { ASSUME, DEPTH_MIN } from './core/runoff.ts';
 import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
 import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
-import { decodeLayout, encodeLayout } from './core/share.ts';
+import { decodeLayout, encodeLayout, snap } from './core/share.ts';
 import { feelOf, talk, type Feel } from './core/feel.ts';
 import { Rumble, appCopy, canRumble, inApp } from './rumble.ts';
 import { axis, pedals, reach } from './core/stick.ts';
@@ -105,6 +105,7 @@ function rebuild(previous?: number) {
 function commit(before: Layout) {
   undoStack.push(before); if (undoStack.length > 80) undoStack.shift();
   redoStack = [];
+  snap(layout); // what you see is exactly what a link carries
   if (!layout.name.endsWith('(edited)')) layout.name += ' (edited)';
   save(); const was = track.lapTime; rebuild(was);
 }
@@ -156,8 +157,20 @@ function standBadge(on: boolean) {
   }
   return t;
 }
+// Handles keep the same size on every screen. Sprites would otherwise shrink with the height of the window.
+function sizeHandles() {
+  const px = (2 * Math.tan((50 * Math.PI) / 360)) / innerHeight, touch = matchMedia('(pointer: coarse)').matches, n = layout.corners.length;
+  handles.forEach((h, i) => h.scale.setScalar((i >= n ? (touch ? 26 : 23) : short() ? 27 : 31) * px)); standMarks.forEach((s) => s.scale.setScalar((short() ? 21 : 27) * px));
+}
+// A + squeezed between two numbers can't be tapped reliably, so it waits until you zoom in.
+function declutter() {
+  const n = layout.corners.length, v = new THREE.Vector3();
+  const at = handles.map((h) => { v.copy(h.position).project(camera); return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; });
+  for (let i = n; i < handles.length; i++) { let near = Infinity; for (let j = 0; j < n; j++) near = Math.min(near, Math.hypot(at[i].x - at[j].x, at[i].y - at[j].y)); handles[i].visible = near > 24 || drag?.corner === i - n; }
+  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); const x = (v.x * 0.5 + 0.5) * innerWidth, y = (0.5 - v.y * 0.5) * innerHeight; s.visible = i === stand || !at.some((a, j) => j < n && Math.hypot(a.x - x, a.y - y) < 20); });
+}
 function placeStandMarks() {
-  if (standMarks.length !== props.stands.length) { standMarks.forEach((s) => { overlay.remove(s); s.material.dispose(); }); standMarks = props.stands.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, sizeAttenuation: false, fog: false, toneMapped: false })); s.scale.setScalar(0.03); s.renderOrder = 7; overlay.add(s); return s; }); }
+  if (standMarks.length !== props.stands.length) { standMarks.forEach((s) => { overlay.remove(s); s.material.dispose(); }); standMarks = props.stands.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, sizeAttenuation: false, fog: false, toneMapped: false })); s.renderOrder = 7; overlay.add(s); return s; }); }
   props.stands.forEach((g, i) => { const s = standMarks[i]; s.position.set(g.x - Math.cos(g.face) * 7, g.h + 14, -(g.y - Math.sin(g.face) * 7)); s.material.map = standBadge(i === stand); s.material.needsUpdate = true; });
 }
 function placeHandles(t: Track) {
@@ -168,7 +181,7 @@ function placeHandles(t: Track) {
     handles.forEach((h) => { overlay.remove(h); h.material.dispose(); });
     handles = Array.from({ length: n * 2 }, (_, i) => {
       const h = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, sizeAttenuation: false, fog: false, toneMapped: false })) as Handle;
-      h.userData = { corner: i % n, add: i >= n }; h.renderOrder = i >= n ? 6 : 7; h.scale.setScalar(i >= n ? 0.026 : 0.034); overlay.add(h); return h;
+      h.userData = { corner: i % n, add: i >= n }; h.renderOrder = i >= n ? 6 : 7; overlay.add(h); return h;
     });
   }
   const order = t.vertexS.map((s, i) => ({ s, i })).sort((a, b) => a.s - b.s);
@@ -178,6 +191,7 @@ function placeHandles(t: Track) {
     const next = t.vertexS[(i + 1) % n];
     handles[n + i].position.copy(spot(t.vertexS[i] + mod(next - t.vertexS[i], t.length) / 2)); handles[n + i].material.map = badge('+', false);
   }
+  sizeHandles();
 }
 
 // Barrier line, coloured by how hard a car would reach it. Shown live while you edit.
@@ -202,15 +216,16 @@ function pick(e: PointerEvent): Handle | null {
   let bestH: Handle | null = null, bd = e.pointerType === 'touch' ? 30 : 18;
   const v = new THREE.Vector3();
   for (const h of handles) {
+    if (!h.visible) continue;
     v.copy(h.position).project(camera); if (v.z > 1) continue;
-    const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY) + (h.userData.add ? 6 : 0);
+    const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY);
     if (d < bd) { bd = d; bestH = h; }
   }
   return bestH;
 }
 function pickMark(e: PointerEvent) {
   const v = new THREE.Vector3(); let b = -1, bd = e.pointerType === 'touch' ? 26 : 17;
-  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); if (v.z > 1) return; const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY); if (d < bd) { bd = d; b = i; } });
+  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); if (!s.visible || v.z > 1) return; const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY); if (d < bd) { bd = d; b = i; } });
   return b;
 }
 function onPlane(e: PointerEvent, h: number) {
@@ -315,6 +330,7 @@ function buildPanel() {
     const side = track.pit ? (track.pit.side > 0 ? 'left' : 'right') : 'no room';
     s.add(new Option(layout.pit ? 'Automatic' : `Automatic (${side})`, '')); for (const [v, n] of [['left', 'Left side'], ['right', 'Right side'], ['none', 'None']]) s.add(new Option(n + (layout.pit === v && v !== 'none' && !track.pit ? ' (no room)' : ''), v)); s.value = layout.pit ?? '';
     s.onchange = () => { const b = copy(layout); if (s.value) layout.pit = s.value as Layout['pit']; else delete layout.pit; commit(b); }; p.append(l);
+    button(row, 'Done', () => document.body.classList.remove('setup'), 'compact');
   }
   if (row.children.length) p.append(row);
 }
@@ -383,11 +399,9 @@ function enterDrive(watch: boolean, s = track.length - 230) {
 function exitDrive() {
   freeSticks(); rumble.stop(gamepad()); mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
   camera.near = 5; camera.fov = 50; camera.up.set(0, 1, 0); viewShift(); camera.updateProjectionMatrix();
-  // Come out above where you were, so the corner you just drove is the one in view.
-  const p = model.root.position, i = car.i;
-  orbit.target.copy(p); camera.position.set(p.x - track.tx[i] * 330, p.y + 330, p.z + track.ty[i] * 330);
+  // The whole circuit, with the corner you just drove picked out and its settings open.
   let bi = -1, bd = 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
-  select(bi); drawChart(); orbit.update();
+  select(bi); drawChart(); overview();
 }
 // The first screen, and where the Home buttons lead: the whole circuit with a few big choices.
 function goHome() {
@@ -609,13 +623,15 @@ zone.addEventListener('pointermove', (e) => { const k = holding(e); if (k) moveS
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) zone.addEventListener(n, (e) => { const k = holding(e); if (k) freeStick(k); });
 zone.addEventListener('contextmenu', (e) => e.preventDefault());
 if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('thumbs');
-function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) { drawChart(); if (mode === 'home') overview(); } }
+let wide = innerWidth > innerHeight;
+function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) { sizeHandles(); drawChart(); const turned = wide !== innerWidth > innerHeight; wide = innerWidth > innerHeight; if (mode === 'home' || (mode === 'design' && turned)) overview(); } }
 addEventListener('resize', resize);
-const narrow = () => innerWidth <= 760;
+const short = () => innerHeight <= 520 && innerWidth > innerHeight, narrow = () => innerWidth <= 760 && !short();
 function safeArea() {
-  if (mode === 'home') { const c = $('card').getBoundingClientRect(); return innerWidth <= 760 && innerHeight > innerWidth ? { l: 24, r: innerWidth - 24, t: 30, b: c.top - 24 } : { l: c.right + 40, r: innerWidth - 40, t: 40, b: innerHeight - 50 }; }
-  const foot = document.querySelector('footer')!.getBoundingClientRect();
-  return { l: 34, r: innerWidth - (narrow() ? 34 : 312), t: narrow() ? 108 : 84, b: foot.top - 30 };
+  if (mode === 'home') { const c = $('card').getBoundingClientRect(); return narrow() && innerHeight > innerWidth ? { l: 24, r: innerWidth - 24, t: 30, b: c.top - 24 } : { l: c.right + 40, r: innerWidth - 40, t: 40, b: innerHeight - 50 }; }
+  const foot = document.querySelector('footer')!.getBoundingClientRect(), panel = $('panel').getBoundingClientRect();
+  if (short()) return { l: 34, r: innerWidth - 330, t: 70, b: foot.top - 26 };
+  return { l: 34, r: innerWidth - (narrow() ? 34 : 312), t: narrow() ? 108 : 84, b: (narrow() && panel.height ? Math.min(panel.top, foot.top) : foot.top) - 30 };
 }
 // Centre the view on the space the panels leave free.
 function viewShift() {
@@ -624,14 +640,16 @@ function viewShift() {
 }
 function overview() {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < track.n; i++) { x0 = Math.min(x0, track.x[i]); x1 = Math.max(x1, track.x[i]); y0 = Math.min(y0, track.y[i]); y1 = Math.max(y1, track.y[i]); }
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, dir = new THREE.Vector3(-0.1, 1.35, 0.85).normalize(), v = new THREE.Vector3();
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, v = new THREE.Vector3();
   const safe = safeArea(); viewShift(); orbit.target.set(cx, 95, -cy); fly = null;
-  // Step back until the whole lap sits clear of the panels.
-  for (let d = 500; d < 4100; d *= 1.04) {
+  // Step back until the whole lap sits clear of the panels. A phone held sideways may look from the east
+  // instead of the south, if that lays a tall circuit along the screen and shows it larger.
+  const from = [[-0.1, 1.35, 0.85], [0.85, 1.35, 0.1]].slice(0, short() ? 2 : 1).map((q) => new THREE.Vector3(...q).normalize());
+  search: for (let d = 500; d < 4100; d *= 1.04) for (const dir of from) {
     camera.position.copy(orbit.target).addScaledVector(dir, d); camera.lookAt(orbit.target); camera.updateMatrixWorld();
     let ok = true;
     for (let i = 0; ok && i < track.n; i += 12) { v.set(track.x[i], track.z[i], -track.y[i]).project(camera); const px = (v.x * 0.5 + 0.5) * innerWidth, py = (0.5 - v.y * 0.5) * innerHeight; ok = px > safe.l && px < safe.r && py > safe.t && py < safe.b; }
-    if (ok) break;
+    if (ok) break search;
   }
   orbit.update();
 }
@@ -643,7 +661,7 @@ function frame(now: number) {
   if (mode === 'drive') { if (!menu.open) drive(dt); }
   else {
     if (fly) { const d = fly.clone().sub(orbit.target).multiplyScalar(1 - Math.exp(-6 * dt)); orbit.target.add(d); camera.position.add(d); if (camera.position.distanceTo(orbit.target) > 620) camera.position.lerp(orbit.target, 1 - Math.exp(-1.6 * dt)); else if (d.length() < 0.2) fly = null; }
-    orbit.update();
+    orbit.update(); if (mode === 'design') declutter();
     const floor = terrain.sample(camera.position.x, -camera.position.z) + 25; if (camera.position.y < floor) camera.position.y = floor;
     sun.castShadow = camera.position.distanceTo(orbit.target) < 1100; placeCar(); shadowAround(orbit.target, clamp(camera.position.distanceTo(orbit.target) * 0.55, 120, 900));
   }

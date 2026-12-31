@@ -1,6 +1,9 @@
 import type { Layout } from './track.ts';
 import type { Terrain } from './terrain.ts';
 
+// Links carry corners to the nearest metre, so edits are kept to the metre too.
+export function snap(l: Layout) { for (const c of l.corners) { c.x = Math.round(c.x); c.y = Math.round(c.y); } return l; }
+
 // Compact, link-safe text for a layout. Anything malformed or off the map is rejected.
 export function encodeLayout(l: Layout): string {
   const data = [2, l.name, l.width, l.dig, l.grade, l.corners.map((c) => [Math.round(c.x), Math.round(c.y), c.r, c.bank, c.dz, ...(c.surf ? [c.surf === 'gravel' ? 1 : 2] : [])]), l.stands, ...(l.pit ? [l.pit] : [])];

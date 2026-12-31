@@ -1,4 +1,4 @@
-import { iphone, motors, type Feel } from './core/feel.ts';
+import { iphone, knocks, motors, type Feel } from './core/feel.ts';
 
 // Real vibration, where the browser allows it: controllers with rumble, and Android phones. iPhone Safari
 // offers neither, so there the same signals reach the driver through sound and the sticks. Our own iPhone app
@@ -11,10 +11,10 @@ type Motor = { playEffect?: (type: string, o: object) => Promise<unknown>; reset
 const actuator = (pad?: Gamepad | null) => (pad as unknown as { vibrationActuator?: Motor } | null | undefined)?.vibrationActuator;
 export class Rumble {
   on = true;
-  private next = 0; private live = false; private gear = 0;
+  private next = 0; private live = false; private gear = 0; private knock = knocks();
   update(f: Feel, pad: Gamepad | null | undefined, phone: boolean, car: { throttle: number; brake: number; gear: number }) {
     const now = performance.now(), shifted = this.gear > 0 && this.gear !== car.gear; this.gear = car.gear; if (!this.on) return;
-    const native = app('haptics'); if (native) { this.live = true; native.postMessage(iphone(f, now / 1000, car.throttle, car.brake, shifted)); return; }
+    const native = app('haptics'); if (native) { this.live = true; const v = iphone(f, now / 1000, car.throttle, car.brake, shifted); v[4] = this.knock(v[4], now / 1000); native.postMessage(v); return; }
     if (now < this.next) return;
     this.next = now + 45; const m = motors(f, now / 1000), a = actuator(pad);
     if (a?.playEffect) { this.live = true; a.playEffect('dual-rumble', { duration: 110, strongMagnitude: m.big, weakMagnitude: m.small }).catch(() => {}); }

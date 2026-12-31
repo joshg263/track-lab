@@ -7,10 +7,10 @@ import { RAVINE, TERRACES, fromControlPoints } from '../src/core/layouts.ts';
 import { ASSUME, DEPTH_MAX } from '../src/core/runoff.ts';
 import { placeStands } from '../src/core/stands.ts';
 import { surfaceAt } from '../src/core/track.ts';
-import { decodeLayout, encodeLayout } from '../src/core/share.ts';
+import { decodeLayout, encodeLayout, snap } from '../src/core/share.ts';
 import { PIT, inLane } from '../src/core/pits.ts';
 import { APEX, EXIT } from '../src/core/kerbs.ts';
-import { feelOf, iphone, motors, steeringWeight } from '../src/core/feel.ts';
+import { feelOf, iphone, knocks, motors, steeringWeight } from '../src/core/feel.ts';
 import { axis, pedals, reach } from '../src/core/stick.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
@@ -108,6 +108,13 @@ test('shared links round-trip and reject bad input', () => {
   const old = [1, 'Old', 14, 30, 14, RAVINE.corners.map((c) => [c.x, c.y, c.r, c.bank, c.dz])];
   assert.equal(decodeLayout(btoa(JSON.stringify(old)), terrain)?.stands, 7);
   for (const bad of ['', 'nope', '%%%', btoa('[1,"x"]'), btoa('[1,"x",14,30,14,[[0,0,"a",0,0],[1,1,1,1,1],[2,2,2,2,2],[3,3,3,3,3]]]'), btoa('[1,"x",14,30,14,[[99999,0,20,0,0],[1,1,20,1,1],[2,2,20,2,2],[3,3,20,3,3]]]')]) assert.equal(decodeLayout(bad, terrain), null);
+});
+
+test('an edited layout drives the same after going through a link', () => {
+  const l = structuredClone(TERRACES); l.corners.forEach((c, i) => { c.x += Math.sin(i) * 9.37; c.y += Math.cos(i) * 7.91; });
+  snap(l); const there = decodeLayout(encodeLayout(l), terrain)!;
+  assert.deepEqual(there, l);
+  assert.equal(buildTrack(there, ground).lapTime, buildTrack(l, ground).lapTime);
 });
 
 test('braking hard while turning on keys does not spin the car', () => {
@@ -232,6 +239,9 @@ test('feel: steering builds then goes light, and slip, kerbs and brakes each say
   assert.ok(buzz({ front: 0.9 })[0] > buzz({ front: 0.5 })[0] && buzz({ front: 0.5 })[0] > buzz({ front: 0.2 })[0]);
   assert.ok(buzz({ kerbL: true })[2] > 0.5 && buzz({}, true)[4] > 0);
   for (const o of [{ front: 9, rear: 9, lock: 1, spin: 1, rough: 1, hit: 1, kerbR: true }, { speed: 0 }]) assert.ok(buzz(o).every((v) => v >= 0 && v <= 1));
+  // A long scrape is one knock, a second impact is another, and a much harder one always gets through.
+  const knock = knocks(); let n = 0; for (let i = 0; i < 60; i++) n += +(knock(0.3, i / 60) > 0);
+  assert.equal(n, 1); assert.equal(knock(0.9, 1.01), 0.9); assert.equal(knock(0, 1.2), 0); assert.equal(knock(0.3, 1.6), 0.3);
   // One wheel on a kerb is enough.
   const k = folded.kerbL.findIndex((v) => v > 0); car.place(k * folded.ds, 40); car.i = k; car.l = folded.half - 0.6;
   assert.ok(feelOf(car).kerbL && !feelOf(car).kerbR && motors(feelOf(car), 0).big > 0.5); assert.ok(i > 0);

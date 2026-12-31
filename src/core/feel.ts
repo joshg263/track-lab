@@ -40,6 +40,18 @@ export function motors(f: Feel, now: number) {
   return { small: unit(Math.max(small, f.spin * 0.45)), big: unit(Math.max(kerb, f.rough * 0.7, f.lock * 0.55 * chatter, f.hit)) };
 }
 
+// One knock per impact: sliding along a wall touches it on every frame, which would feel like a buzz.
+// It speaks again after a clear moment, or for something much harder.
+export function knocks() {
+  let last = -1, level = 0;
+  return (v: number, now: number) => {
+    if (v < 0.04) return 0;
+    const fresh = now - last > 0.25; last = now;
+    if (!fresh && v < level * 1.5) return 0;
+    level = v; return v;
+  };
+}
+
 // The iPhone app can vary strength and sharpness freely, so it says more than two motors can.
 // Order matches ios/TrackLab/Haptics.swift: hum, its sharpness, thump, its sharpness, knock.
 export function iphone(f: Feel, now: number, throttle: number, brake: number, shifted: boolean): [number, number, number, number, number] {
