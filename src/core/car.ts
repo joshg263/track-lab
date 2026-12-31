@@ -93,7 +93,8 @@ export class Car {
     const left = (fx: number, cap: number) => Math.sqrt(Math.max(0.05, 1 - (fx / cap) ** 2));
     const fyf = muF * nf * tyre(af) * left(fxf, muF * nf);
     const fyr = muR * nr * tyre(ar) * left(fxr, muR * nr);
-    const soil = this.surface === 'gravel' ? 8 * m : this.surface === 'grass' ? 1.6 * m : 0;
+    // Gravel grabs a fast car but lets a slow one crawl out, so a trip into it never ends the drive.
+    const soil = this.surface === 'gravel' ? clamp(8 - (10 - this.vx) * 0.9, 1.5, 8) * m : this.surface === 'grass' ? 1.6 * m : 0;
     const resist = CAR.drag * v * v + (CAR.rolling + soil + (c.throttle < 0.05 ? 900 : 0)) * moving;
 
     // Gravity along the slope of the road, split into car axes.
@@ -177,9 +178,10 @@ export function autopilot(car: Car, pace = 0.965): Controls {
   const slope = (at(t.line, s + 4) - at(t.line, s - 4)) / 8;
   const lead = v * 0.1;
   const psi = Math.atan2(Math.sin(travel - road - slope), Math.cos(travel - road - slope)) - at(t.k, s) * car.along;
-  const err = car.l - at(t.line, s);
+  // Far off the road, head back at an angle rather than turning in circles.
+  const reach = Math.max(12, v * 0.45), err = clamp(car.l - at(t.line, s), -reach * 1.3, reach * 1.3);
   // Path curvature we need, plus corrections, then the slip needed to make that force.
-  const k = at(t.lineK, s + lead) - psi * (2.2 / Math.max(12, v * 0.45)) - err * (1.6 / Math.max(12, v * 0.45) ** 2);
+  const k = at(t.lineK, s + lead) - psi * (2.2 / reach) - err * (1.6 / reach ** 2);
   const lat = (Math.abs(k) * v * v) / (CAR.mu * loadPerKg(v, t.kv[car.i]));
   const alpha = Math.sign(k) * (Math.tan(Math.asin(Math.min(0.97, lat)) / CAR.tyreC) / CAR.tyreB);
   const beta = Math.atan2(car.vy, v);

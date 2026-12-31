@@ -398,6 +398,7 @@ function goHome() {
 function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; drawChart(); overview(); }
 // Opening the menu pauses the drive; closing it any way but Edit or Home carries on.
 const menu = $<HTMLDialogElement>('menu');
+function backOnTrack() { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
 function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); rumble.stop(gamepad()); $('buzz').hidden = !canRumble(gamepad()); menu.showModal(); }
 menu.addEventListener('close', () => { if (mode === 'drive') { sound.level(); canvas.focus({ preventScroll: true }); } });
 menu.addEventListener('click', (e) => { if (e.target === menu) menu.close(); }); // tap outside
@@ -554,12 +555,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape') { e.preventDefault(); openMenu(); }
   else if (e.code === 'KeyC') nextView();
   else if (e.code === 'KeyP') setAuto(!auto);
-  else if (e.code === 'KeyR') { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
+  else if (e.code === 'KeyR') backOnTrack();
 });
 addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); freeSticks(); });
 const press = (id: string, fn: () => void) => { $(id).addEventListener('click', () => { fn(); if (mode === 'drive') ($(id) as HTMLElement).blur(); }); };
 press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('open', openMenu);
 press('hdrive', () => enterDrive(false)); press('hwatch', () => enterDrive(true)); press('hedit', goEdit); press('gohome', goHome);
+press('reset', () => { backOnTrack(); menu.close(); });
 press('buzz', () => { rumble.on = !rumble.on; if (!rumble.on) rumble.stop(gamepad()); $('buzz').textContent = `Rumble: ${rumble.on ? 'on' : 'off'}`; });
 press('resume', () => menu.close()); press('medit', () => { exitDrive(); menu.close(); }); press('mhome', () => { goHome(); menu.close(); });
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });

@@ -2,7 +2,7 @@ name: iPhone app
 on:
   workflow_dispatch:
   push:
-    paths: ['ios/**', 'scripts/ios.mjs', 'src/rumble.ts', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'scripts/ios.mjs', 'src/rumble.ts', 'src/core/feel.ts', '.github/workflows/ios.yml']
 permissions:
   contents: read
 jobs:
@@ -25,12 +25,20 @@ jobs:
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
           xcrun simctl install "$ID" ios/build/Debug-iphonesimulator/TrackLab.app
           xcrun simctl launch "$ID" com.joshg263.tracklab -selftest
-          sleep 75
+          sleep 50
           xcrun simctl io "$ID" screenshot ios/build/screen.png
-          xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "TrackLab "' | grep "TrackLab " | tail -30 | tee ios/build/log.txt
+          xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "TrackLab "' | grep "TrackLab " > ios/build/log.txt
+          grep -v "haptics #" ios/build/log.txt || true
           sips -Z 700 -s format jpeg -s formatOptions 45 ios/build/screen.png --out ios/build/screen.jpg > /dev/null
           echo "SCREEN-BEGIN"; base64 -i ios/build/screen.jpg | fold -w 200; echo "SCREEN-END"
-          grep -q "TrackLab haptics #" ios/build/log.txt
+          # The signals must arrive, and must not all be silence.
+          python3 - <<'PY'
+          import re
+          rows = [[float(x) for x in l.split("#")[1].split()[1:]] for l in open("ios/build/log.txt") if "haptics #" in l]
+          top = [max(c) for c in zip(*rows)]
+          print(len(rows), "samples; strongest hum, sharpness, thump, sharpness, knock:", top)
+          assert top[0] > 0.3 and top[2] > 0.2, "vibration signals never got going"
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screen, path: ios/build/screen.png, if-no-files-found: ignore }

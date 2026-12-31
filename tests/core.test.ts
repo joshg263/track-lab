@@ -86,6 +86,21 @@ test('hitting the wall never strands the car', () => {
   assert.ok(Number.isFinite(car.x) && car.vx > 8 && car.s !== from);
 });
 
+test('a car stopped in gravel or grass can drive itself out', () => {
+  let tried = 0;
+  for (const t of [ring, buildTrack(TERRACES, ground)]) for (let i = 0; i < t.n; i += 15) for (const side of [1, -1]) for (const want of ['gravel', 'grass'] as const) {
+    const room = (side > 0 ? t.barL[i] : t.barR[i]) - 2;
+    let l = room; while (l > t.half + 2 && surfaceAt(t, i, side * l) !== want) l -= 1;
+    if (l <= t.half + 2) continue;
+    const car = new Car(t); car.place(i * t.ds, 0);
+    car.x = t.x[i] - t.ty[i] * side * l; car.y = t.y[i] + t.tx[i] * side * l;
+    let back = false;
+    for (let k = 0; k < 240 * 40 && !back; k++) { car.step(autopilot(car, 0.4), 1 / 240); back = Math.abs(car.l) < t.half; }
+    assert.ok(back, `${want} at ${Math.round(i * t.ds)} m, ${l.toFixed(0)} m out, doing ${car.vx.toFixed(1)} m/s`); tried++;
+  }
+  assert.ok(tried > 20, String(tried));
+});
+
 test('shared links round-trip and reject bad input', () => {
   assert.deepEqual(decodeLayout(encodeLayout({ ...RAVINE, name: 'Café 鈴鹿' }), terrain), { ...RAVINE, name: 'Café 鈴鹿' });
   const picked = structuredClone(TERRACES); picked.corners[2].surf = 'gravel'; picked.stands = 11;
