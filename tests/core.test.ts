@@ -10,6 +10,7 @@ import { surfaceAt } from '../src/core/track.ts';
 import { decodeLayout, encodeLayout } from '../src/core/share.ts';
 import { PIT, inLane } from '../src/core/pits.ts';
 import { APEX, EXIT } from '../src/core/kerbs.ts';
+import { axis, pedals, reach } from '../src/core/stick.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
 const dir = new URL('../data/sites/nishiwaki_basin/', import.meta.url);
@@ -189,4 +190,12 @@ test('pit lane is wide enough, clear of the track, and can be driven end to end'
   assert.equal(buildTrack({ ...TERRACES, pit: 'none' }, ground).pit, null);
   assert.equal(decodeLayout(encodeLayout({ ...TERRACES, pit: 'left' }), terrain)!.pit, 'left');
   assert.equal(decodeLayout(encodeLayout(TERRACES), terrain)!.pit, undefined);
+});
+
+test('drag sticks: rest is neutral, full travel is reachable, up is throttle and down is brake', () => {
+  assert.equal(axis(0.05), 0); assert.equal(axis(1, 0.07, 1.4), 1); assert.equal(axis(-2), -1);
+  assert.ok(axis(0.5, 0.07, 1.4) < 0.5);
+  assert.equal(reach(200, 264, 800, 64), 1); assert.equal(reach(200, 168, 800, 64), -0.5);
+  assert.equal(reach(360, 390, 400, 64), 1); // thumb landed 40 px from the edge
+  assert.deepEqual(pedals(0.6), { gas: 0.6, brake: 0 }); assert.deepEqual(pedals(-1), { gas: 0, brake: 1 });
 });

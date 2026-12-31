@@ -30,6 +30,7 @@
   </div>
 
   <div id="hud" class="layer">
+    <div id="sticks" aria-hidden="true"><div id="stickL" class="stick"><i></i></div><div id="stickR" class="stick"><i></i></div><div id="stickM" class="stick"><i></i></div></div>
     <div id="times"><b id="lap">0:00.0</b><span id="delta"></span><small id="best"></small></div>
     <canvas id="map" width="320" height="320"></canvas>
     <div id="speedo"><span id="gear">1</span><b id="kmh">0</b><i>km/h</i><div id="pedals"><s id="brk"></s><s id="thr"></s></div></div>
@@ -37,7 +38,6 @@
       <button id="exit">Edit track</button><button id="auto" aria-pressed="false">Autopilot</button><button id="cam">Camera</button><button id="aid" aria-pressed="true">Racing line</button><button id="mute" aria-pressed="true">Sound</button>
     </nav>
     <p id="tip"></p>
-    <div id="touch"><div><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></div><div><button data-k="brake">Brake</button><button data-k="gas">Go</button></div></div>
   </div>
 
   <div id="loading"><p>Surveying the valley…</p></div>

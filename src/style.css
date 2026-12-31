@@ -35,7 +35,14 @@ dd small { font: 600 14px Barlow, sans-serif; margin-left: 5px; } .good { color:
 #pedals { display: flex; gap: 5px; align-self: flex-end; } #pedals s { width: 9px; height: 60px; background: linear-gradient(var(--c), var(--c)) bottom / 100% calc(var(--v, 0) * 100%) no-repeat #0007; border-radius: 2px; } #brk { --c: #ff5a43; } #thr { --c: #4bd47c; }
 nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; } nav button { background: #11181ab8; color: #fff; text-shadow: none; } nav button:hover:not(:disabled) { background: #11181a; } nav [aria-pressed=true] { background: var(--paper); color: var(--ink); } nav [aria-pressed=true]:hover:not(:disabled) { background: #fff; }
 #tip { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); background: #11181ac8; padding: 10px 16px; border-radius: 5px; text-shadow: none; text-align: center; max-width: 90vw; transition: opacity .4s; } #tip.off { opacity: 0; }
-#touch { display: none; } @media (pointer: coarse) { #touch { display: flex; position: absolute; left: 14px; right: 14px; bottom: max(16px, env(safe-area-inset-bottom)); justify-content: space-between; } #touch div { display: flex; gap: 10px; } #touch button { width: 76px; height: 76px; padding: 0; background: #11181a8c; color: #fff; font-size: 18px; border-radius: 50%; user-select: none; -webkit-user-select: none; } #speedo { bottom: 108px; right: 18px; } }
+#sticks { position: absolute; inset: 0; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stick { --r: 64px; position: absolute; display: none; width: 72px; height: 72px; transform: translate(-50%, -50%); pointer-events: none; border-radius: 40px; background: #11181a73; box-shadow: inset 0 0 0 2px #ffffff52; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px; border-radius: 50%; background: #f3f0e6d9; box-shadow: 0 2px 8px #0008; transform: translate(calc(var(--dx, 0) * var(--r)), calc(var(--dy, 0) * var(--r))); }
+#stickL { width: 200px; left: calc(max(14px, env(safe-area-inset-left)) + 100px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); }
+#stickR { height: 200px; left: calc(100% - max(22px, env(safe-area-inset-right)) - 46px); top: calc(100% - max(24px, env(safe-area-inset-bottom)) - 100px); background: linear-gradient(#2f9e5cb0, #11181a73 46% 54%, #c0392bb0); }
+.thumbs #stickL, .thumbs #stickR, .stick.on { display: block; } #stickM { --r: 120px; width: 300px; height: 300px; border-radius: 50%; } .on i { background: #fff; }
+.thumbs #speedo { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
+@media (max-width: 760px) and (orientation: portrait) { .thumbs #speedo { bottom: calc(max(24px, env(safe-area-inset-bottom)) + 212px); } }
 @media (max-width: 760px) {
   h1 { font-size: 24px; margin: 0; width: 100%; } header { gap: 5px; } header button, header select { padding: 0 9px; font-size: 14px; } header select { max-width: 130px; }
   footer { left: 8px; right: 8px; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 10px 12px; } #chartwrap { grid-column: 1/-1; grid-row: 1; height: 62px; } dd { font-size: 18px; } dt { font-size: 11px; white-space: nowrap; } dl { gap: 1px 9px; }
@@ -44,5 +51,5 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
   #map { width: 104px; height: 104px; } nav { max-width: 52vw; } nav button { padding: 0 9px; font-size: 13px; } #times b { font-size: 34px; } #delta { display: block; margin: 0; } #map { top: 118px; } #kmh { font-size: 52px; }
 }
 @media (min-width: 761px) and (max-height: 760px) { #panel input { height: 18px; } #panel label { margin-top: 5px; } #panel .row { margin-top: 9px; } #panel .row button { min-height: 32px; } #panel > p { margin-bottom: 4px; } }
-@media (max-height: 520px) { #panel { max-height: calc(100vh - 160px); overflow: auto; top: 58px; } #map { width: 100px; height: 100px; } }
+@media (max-height: 520px) { #panel { max-height: calc(100vh - 160px); overflow: auto; top: 58px; } #map { width: 100px; height: 100px; } .thumbs #map { left: calc(max(14px, env(safe-area-inset-left)) + 122px); top: 6px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

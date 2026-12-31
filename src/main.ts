@@ -21,6 +21,7 @@ import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
 import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
 import { decodeLayout, encodeLayout } from './core/share.ts';
+import { axis, pedals, reach } from './core/stick.ts';
 import { Car, autopilot, type Controls } from './core/car.ts';
 import { Carver, GroundMesh } from './world/ground.ts';
 import { buildPitGround, buildRoad, buildRunoff, lineAid } from './world/road.ts';
@@ -356,7 +357,7 @@ orbit.addEventListener('start', () => (fly = null));
 
 // ---------- driving ----------
 const keys = new Set<string>();
-const touch = { left: false, right: false, brake: false, gas: false };
+const stick = { steer: 0, pedal: 0 }; // on-screen drag: left positive, up positive
 let auto = false, view = 0, steerIn = 0, lapTime = 0, timing = false, valid = true, acc = 0, roll = 0;
 let fixedStand = -1, seat = -1, seatHold = 0;
 let rec = new Float32Array(1), lastS = 0, note = 0, shake = 0;
@@ -371,11 +372,11 @@ function enterDrive(watch: boolean, s = track.length - 230) {
   rec = new Float32Array(track.n).fill(NaN); camera.near = 0.2; viewShift(); camera.updateProjectionMatrix();
   sound.start(); drawMap(true);
   $('best').textContent = `Estimate ${fmt(track.lapTime)}`; $('delta').textContent = '';
-  say(watch ? 'Autopilot is driving. Take over any time by steering or braking.' : matchMedia('(pointer: coarse)').matches ? 'Hold Go, and steer with the arrows.' : 'Arrow keys or WASD to drive. C changes camera, P is autopilot, R puts you back on track, Esc returns to editing.');
+  say(watch ? 'Autopilot is driving. Take over any time by steering or braking.' : document.body.classList.contains('thumbs') ? 'Drag left thumb to steer. Drag right thumb up to accelerate, down to brake.' : 'Drag with the mouse: sideways steers, up accelerates, down brakes. Or use arrow keys or WASD. C changes camera, P is autopilot, R puts you back on track, Esc returns to editing.');
   chase.set(0, 0, 0); (document.activeElement as HTMLElement)?.blur(); canvas.focus({ preventScroll: true });
 }
 function exitDrive() {
-  mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
+  freeSticks(); mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
   camera.near = 5; camera.fov = 50; camera.up.set(0, 1, 0); viewShift(); camera.updateProjectionMatrix();
   // Come out above where you were, so the corner you just drove is the one in view.
   const p = model.root.position, i = car.i;
@@ -389,19 +390,23 @@ function say(t: string) { const e = $('tip'); e.textContent = t; e.classList.rem
 
 function input(dt: number): Controls {
   const pad = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
-  const L = keys.has('ArrowLeft') || keys.has('KeyA') || touch.left, R = keys.has('ArrowRight') || keys.has('KeyD') || touch.right;
-  let gas = +(keys.has('ArrowUp') || keys.has('KeyW') || touch.gas), brake = +(keys.has('ArrowDown') || keys.has('KeyS') || keys.has('Space') || touch.brake);
+  const L = keys.has('ArrowLeft') || keys.has('KeyA'), R = keys.has('ArrowRight') || keys.has('KeyD');
+  let gas = +(keys.has('ArrowUp') || keys.has('KeyW')), brake = +(keys.has('ArrowDown') || keys.has('KeyS') || keys.has('Space'));
   let want = +L - +R;
   if (pad) {
-    const a = pad.axes[0] ?? 0; if (Math.abs(a) > 0.06) { want = -Math.sign(a) * Math.abs(a) ** 1.5; steerIn = want; }
-    gas = Math.max(gas, pad.buttons[7]?.value ?? 0); brake = Math.max(brake, pad.buttons[6]?.value ?? 0);
+    // Left stick steers. Right stick up is throttle, down is brake; the triggers work too.
+    const a = axis(pad.axes[0] ?? 0, 0.07, 1.4), p = pedals(-axis(pad.axes[3] ?? 0, 0.12)); if (a) steerIn = want = -a;
+    gas = Math.max(gas, p.gas, pad.buttons[7]?.value ?? 0); brake = Math.max(brake, p.brake, pad.buttons[6]?.value ?? 0);
   }
+  if (stick.steer) want = stick.steer;
+  const thumb = pedals(stick.pedal); gas = Math.max(gas, thumb.gas); brake = Math.max(brake, thumb.brake);
   if (auto) {
-    if (Math.abs(want) > 0.3 || brake > 0.3) { setAuto(false); say('You have the car.'); steerIn = clamp(steerIn, -1, 1); }
+    if (Math.abs(want) > 0.3 || brake > 0.3 || thumb.gas > 0.3) { setAuto(false); say('You have the car.'); steerIn = clamp(steerIn, -1, 1); }
     else { const c = autopilot(car); steerIn = c.steer; return c; }
   }
   const rate = want === 0 ? 5.5 : Math.sign(want) !== Math.sign(steerIn) ? 7 : 2.9;
-  steerIn += clamp(want - steerIn, -rate * dt, rate * dt);
+  if (stick.steer) steerIn += (want - steerIn) * (1 - Math.exp(-25 * dt)); // the thumb is already the smooth part
+  else steerIn += clamp(want - steerIn, -rate * dt, rate * dt);
   return { steer: steerIn, throttle: gas, brake };
 }
 
@@ -520,7 +525,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyP') setAuto(!auto);
   else if (e.code === 'KeyR') { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
 });
-addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); freeSticks(); });
 const press = (id: string, fn: () => void) => { $(id).addEventListener('click', () => { fn(); if (mode === 'drive') ($(id) as HTMLElement).blur(); }); };
 press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('exit', exitDrive);
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });
@@ -537,11 +542,36 @@ $('layout').addEventListener('change', () => {
   const v = $<HTMLSelectElement>('layout').value; if (v === 'current') return;
   undoStack.push(layout); redoStack = []; layout = copy(PRESETS[+v]); selected = -1; save(); rebuild(); overview();
 });
-document.querySelectorAll<HTMLElement>('#touch button').forEach((b) => {
-  const k = b.dataset.k as keyof typeof touch, set = (on: boolean) => (e: Event) => { e.preventDefault(); touch[k] = on; };
-  b.addEventListener('pointerdown', set(true)); for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, set(false));
-  b.addEventListener('contextmenu', (e) => e.preventDefault());
+// Drag sticks. Left half of the screen steers, right half is throttle (up) and brake (down). The stick
+// centres wherever the thumb lands. A mouse has one pointer, so its drag does both at once.
+const RANGE = { touch: 64, mouse: 120 };
+type Drag = { id: number; x: number; y: number; range: number };
+const held: Partial<Record<'steer' | 'pedal' | 'both', Drag>> = {};
+const zone = $('sticks'), pads = { steer: $('stickL'), pedal: $('stickR'), both: $('stickM') };
+function moveStick(k: keyof typeof pads, e: PointerEvent) {
+  const h = held[k]!, x = k === 'pedal' ? 0 : reach(h.x, e.clientX, innerWidth, h.range), y = k === 'steer' ? 0 : -reach(h.y, e.clientY, innerHeight, h.range);
+  if (k !== 'pedal') stick.steer = -axis(x, 0.07, 1.4);
+  if (k !== 'steer') stick.pedal = axis(y, 0.1);
+  pads[k].style.setProperty('--dx', String(x)); pads[k].style.setProperty('--dy', String(-y));
+}
+function freeStick(k: keyof typeof pads) {
+  delete held[k]; if (k !== 'pedal') stick.steer = 0; if (k !== 'steer') stick.pedal = 0;
+  pads[k].classList.remove('on'); pads[k].removeAttribute('style');
+}
+function freeSticks() { for (const k of ['steer', 'pedal', 'both'] as const) freeStick(k); }
+zone.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button) return;
+  e.preventDefault(); const mouse = e.pointerType === 'mouse', k = mouse ? 'both' : e.clientX < innerWidth / 2 ? 'steer' : 'pedal';
+  if (held[k]) return;
+  if (!mouse) document.body.classList.add('thumbs');
+  held[k] = { id: e.pointerId, x: e.clientX, y: e.clientY, range: mouse ? RANGE.mouse : RANGE.touch };
+  zone.setPointerCapture(e.pointerId); const p = pads[k]; p.classList.add('on'); p.style.left = `${e.clientX}px`; p.style.top = `${e.clientY}px`; moveStick(k, e);
 });
+const holding = (e: PointerEvent) => (Object.keys(held) as (keyof typeof pads)[]).find((k) => held[k]!.id === e.pointerId);
+zone.addEventListener('pointermove', (e) => { const k = holding(e); if (k) moveStick(k, e); });
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) zone.addEventListener(n, (e) => { const k = holding(e); if (k) freeStick(k); });
+zone.addEventListener('contextmenu', (e) => e.preventDefault());
+if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('thumbs');
 function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) drawChart(); }
 addEventListener('resize', resize);
 const narrow = () => innerWidth <= 760;
