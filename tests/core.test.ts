@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { Terrain } from '../src/core/terrain.ts';
+import { buildTrack, type Track } from '../src/core/track.ts';
+import { RAVINE, fromControlPoints } from '../src/core/layouts.ts';
+import { decodeLayout, encodeLayout } from '../src/core/share.ts';
+import { Car, autopilot } from '../src/core/car.ts';
+
+const dir = new URL('../data/sites/nishiwaki_basin/', import.meta.url);
+const json = (f: string) => JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8'));
+const bin = fs.readFileSync(new URL('terrain.bin', dir));
+const terrain = new Terrain(new Float32Array(bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.length)), json('terrain.json'), json('scene.json').frame);
+const ground = (x: number, y: number) => terrain.sample(x, y);
+let ring: Track;
+
+const lap = (t: Track, limit: number) => {
+  const car = new Car(t);
+  car.place(t.length - 200);
+  const dt = 1 / 240;
+  let time = 0, started = false, last = car.s, maxErr = 0, hits = 0, maxLat = 0, maxBrake = 0, off = 0;
+  while (time < limit) {
+    car.step(autopilot(car), dt);
+    if (car.hit > 0) hits++;
+    const s = car.s;
+    if (last > t.length * 0.9 && s < t.length * 0.1) { if (started) return { time, maxErr, hits, maxLat, maxBrake, off }; started = true; time = 0; }
+    if (started) {
+      time += dt; maxErr = Math.max(maxErr, Math.abs(car.l - t.line[car.i]));
+      maxLat = Math.max(maxLat, Math.abs(car.ay)); maxBrake = Math.max(maxBrake, -car.ax);
+      if (Math.abs(car.l) > t.half + 1.3) off++;
+    } else time += dt * 0;
+    last = s;
+  }
+  return { time: Infinity, maxErr, hits, maxLat, maxBrake, off, at: car.s };
+};
+
+test('Ravine Ring is a buildable F1-scale lap', () => {
+  const t0 = performance.now();
+  ring = buildTrack(RAVINE, ground);
+  console.log({ ms: Math.round(performance.now() - t0), length: ring.length | 0, lap: ring.lapTime, top: ring.topSpeed * 3.6, grade: ring.maxGrade, climb: ring.climb | 0, cut: ring.cut | 0, fill: ring.fill | 0, maxCut: ring.maxCut, maxFill: ring.maxFill, ok: ring.profileOk });
+  console.log(ring.corners.map((c) => `${c.index}:${c.s | 0}m R${c.radius | 0} ${(c.speed * 3.6) | 0}`).join('  '));
+  assert.equal(ring.crossing, null);
+  assert.ok(ring.length > 3500 && ring.length < 6000);
+  assert.ok(ring.topSpeed * 3.6 > 290 && ring.topSpeed * 3.6 < 345);
+  assert.ok(ring.maxGrade < 16);
+});
+
+test('no car leaves the ground at the predicted speeds', () => {
+  for (let i = 0; i < ring.n; i++) assert.ok(9.8 + ring.kv[i] * ring.speed[i] ** 2 > 0);
+});
+
+test('autopilot laps on the road, close to the estimate, with F1-like g', () => {
+  const r = lap(ring, 200);
+  console.log(r, 'estimate', ring.lapTime);
+  assert.equal(r.hits, 0);
+  assert.equal(r.off, 0);
+  assert.ok(Math.abs(r.time / ring.lapTime - 1) < 0.08);
+  assert.ok(r.maxLat > 30 && r.maxLat < 60);
+  assert.ok(r.maxBrake > 25 && r.maxBrake < 65);
+});
+
+test('earlier layouts still load and can be driven', () => {
+  for (const f of ['layout_a_straight_hairpin', 'layout_b_elevation_sweep', 'layout_c_arena', 'edits/version-1']) {
+    const t0 = performance.now();
+    const t = buildTrack(fromControlPoints(f, json(`layouts/${f}.json`)), ground);
+    const ms = Math.round(performance.now() - t0);
+    const r = lap(t, 260);
+    console.log(f, { ms, length: t.length | 0, est: t.lapTime, drove: r.time, err: r.maxErr, hits: r.hits, grade: t.maxGrade, ok: t.profileOk, crossing: t.crossing });
+    assert.ok(Number.isFinite(r.time), f);
+  }
+});
+
+test('hitting the wall never strands the car', () => {
+  const car = new Car(ring);
+  car.place(100, 60);
+  for (let i = 0; i < 240 * 3; i++) car.step({ steer: 1, throttle: 1, brake: 0 }, 1 / 240);
+  const from = car.s;
+  for (let i = 0; i < 240 * 6; i++) car.step(autopilot(car, 0.6), 1 / 240);
+  assert.ok(Number.isFinite(car.x) && car.vx > 8 && car.s !== from);
+});
+
+test('shared links round-trip and reject bad input', () => {
+  assert.deepEqual(decodeLayout(encodeLayout({ ...RAVINE, name: 'Café 鈴鹿' }), terrain), { ...RAVINE, name: 'Café 鈴鹿' });
+  for (const bad of ['', 'nope', '%%%', btoa('[1,"x"]'), btoa('[1,"x",14,30,14,[[0,0,"a",0,0],[1,1,1,1,1],[2,2,2,2,2],[3,3,3,3,3]]]'), btoa('[1,"x",14,30,14,[[99999,0,20,0,0],[1,1,20,1,1],[2,2,20,2,2],[3,3,20,3,3]]]')]) assert.equal(decodeLayout(bad, terrain), null);
+});
+
+test('braking hard while turning on keys does not spin the car', () => {
+  for (const v of [30, 50, 75]) for (const brake of [0, 1]) {
+    const car = new Car(ring);
+    car.place(ring.length - 400, v);
+    let worst = 0;
+    for (let i = 0; i < 240; i++) { car.step({ steer: Math.floor(i / 60) % 2 ? -1 : 1, throttle: 1 - brake, brake }, 1 / 240); if (car.vx > 8 && !car.hit) worst = Math.max(worst, Math.abs(Math.atan2(car.vy, car.vx))); }
+    assert.ok(worst < 0.4, `slid ${worst.toFixed(2)} rad from ${v} m/s, brake ${brake}`);
+  }
+});

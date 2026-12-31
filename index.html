@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Track Lab</title>
+  <meta name="description" content="Design a race circuit on real terrain, then drive it from the cockpit.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23c92a1c'/><path d='M7 23c0-9 5-4 8-8s2-8 10-7' fill='none' stroke='white' stroke-width='4' stroke-linecap='round'/></svg>">
+</head>
+<body data-mode="loading">
+  <canvas id="view" tabindex="0" aria-label="3D view of the circuit"></canvas>
+
+  <div id="design" class="layer">
+    <header>
+      <h1>Track Lab</h1>
+      <label class="sr" for="layout">Circuit</label>
+      <select id="layout"></select>
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      <button id="share">Copy link</button>
+      <button id="setup">Settings</button>
+    </header>
+    <section id="panel" aria-label="Settings"></section>
+    <p id="warn" role="status"></p>
+    <footer>
+      <dl id="stats"></dl>
+      <div id="chartwrap"><canvas id="chart" aria-label="Elevation around the lap: road against natural ground"></canvas></div>
+      <div id="go"><button id="drive" class="primary">Drive</button><button id="watch">Watch a lap</button></div>
+    </footer>
+  </div>
+
+  <div id="hud" class="layer">
+    <div id="times"><b id="lap">0:00.0</b><span id="delta"></span><small id="best"></small></div>
+    <canvas id="map" width="320" height="320"></canvas>
+    <div id="speedo"><span id="gear">1</span><b id="kmh">0</b><i>km/h</i><div id="pedals"><s id="brk"></s><s id="thr"></s></div></div>
+    <nav>
+      <button id="exit">Edit track</button><button id="auto" aria-pressed="false">Autopilot</button><button id="cam">Camera</button><button id="aid" aria-pressed="true">Racing line</button><button id="mute" aria-pressed="true">Sound</button>
+    </nav>
+    <p id="tip"></p>
+    <div id="touch"><div><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></div><div><button data-k="brake">Brake</button><button data-k="gas">Go</button></div></div>
+  </div>
+
+  <div id="loading"><p>Surveying the valley…</p></div>
+  <p id="credit">Elevation: Copernicus DEM © DLR / Airbus, ESA · Imagery: <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (modified Copernicus Sentinel data 2016 &amp; 2017), CC BY 4.0</p>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

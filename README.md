@@ -8,19 +8,36 @@ An AI-collaborative race-track designer. Pick a real landscape, lay out a circui
 
 I've been an F1 fan since I was about six. The tracks I love most are the classic ones that sit in the land, like Spielberg, where the valley itself forms an arena and one grandstand can see several sections of the lap. This project is me learning to design one.
 
-## What's here
+## Design and drive
 
-**Nishiwaki Basin** (Hyogo, Japan) is the design site: a natural bowl on real elevation data. You can load a starting layout, drag the control points, save a variant, and switch between orbit, onboard, grandstand, and helicopter views. A racing line and a quasi-static speed trace give a rough lap estimate (a generic car, not a validated model). A rule panel reports lap length, minimum radius, corner count, maximum gradient, and how much of the lap a rim viewpoint can see.
+The app is a browser game-style editor on real elevation data for the Nishiwaki Basin (Hyogo, Japan).
 
-**Red Bull Ring** is the calibration site: the real Spielberg centreline draped on the same kind of terrain, with a grandstand viewshed that includes OSM buildings, stands, and trees.
+- **Shape the lap.** Drag a corner, drag a + to add one, and set each corner's radius, height and banking. The road is fitted to the ground within your slope and digging limits, and the hillside is cut or filled to match.
+- **Drive it.** Cockpit, chase and overhead cameras, with keyboard, gamepad or touch controls. "Drive from here" drops you in just before the corner you are working on. An autopilot will lap for you.
+- **Compare.** Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
 
-Coming next, in open pull requests and not yet on `main`: a place-stand tool for saved grandstands, a designed vertical profile with limited cut and fill, run-off zones checked against the terrain, and a minimum-curvature racing line.
+One set of car figures drives both the lap estimate and the car: downforce, drag, engine power, shared tyre grip for turning and braking, and lighter or heavier grip over crests and dips. It is meant to be believable, not a validated model of a real car.
+
+Not built yet: bridges, ghost laps, other sites, and overtaking or flow scoring.
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # lap, physics and link checks
+npm run build
+```
+
+Code: `src/core` (terrain, track, lap time, car; no graphics, tested in Node), `src/world` (rendering) and `src/main.ts` (app). The road-height fit and racing line come from the work in pull requests 12 and 15.
+
+## The original viewer
+
+`viewer/` and `scripts/` hold the first version, with its layout checks, grandstand views and the Red Bull Ring calibration site. It is unchanged.
 
 ## How it was built
 
 The work was done in small, one-job spikes with Cursor cloud agents. Each spike was reviewed (including Codex review threads, which were answered in the pull request) and previewed before merge.
 
-## How to run
+## Running the original viewer
 
 Python 3.10+, then:
 
