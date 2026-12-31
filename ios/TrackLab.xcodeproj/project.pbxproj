@@ -1,0 +1,164 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		5A0000000000000000000014 /* TrackLabApp.swift */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000000A /* TrackLabApp.swift */; };
+		5A0000000000000000000015 /* GameView.swift */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000000B /* GameView.swift */; };
+		5A0000000000000000000016 /* Haptics.swift */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000000C /* Haptics.swift */; };
+		5A0000000000000000000017 /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000000D /* Assets.xcassets */; };
+		5A0000000000000000000018 /* web */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000000E /* web */; };
+		5A000000000000000000000A /* TrackLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackLabApp.swift; sourceTree = "<group>"; };
+		5A000000000000000000000B /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
+		5A000000000000000000000C /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
+		5A000000000000000000000D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5A000000000000000000000E /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = web; sourceTree = "<group>"; };
+		5A000000000000000000001E /* TrackLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrackLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A000000000000000000001F = {isa = PBXGroup; children = (5A0000000000000000000020, 5A0000000000000000000021, ); sourceTree = "<group>"; };
+		5A0000000000000000000020 /* TrackLab */ = {
+			isa = PBXGroup;
+			children = (
+				5A000000000000000000000A /* TrackLabApp.swift */,
+				5A000000000000000000000B /* GameView.swift */,
+				5A000000000000000000000C /* Haptics.swift */,
+				5A000000000000000000000D /* Assets.xcassets */,
+				5A000000000000000000000E /* web */,
+			);
+			path = TrackLab;
+			sourceTree = "<group>";
+		};
+		5A0000000000000000000021 /* Products */ = {isa = PBXGroup; children = (5A000000000000000000001E, ); name = Products; sourceTree = "<group>"; };
+		5A0000000000000000000028 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A0000000000000000000014,
+				5A0000000000000000000015,
+				5A0000000000000000000016,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A0000000000000000000029 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A0000000000000000000017,
+				5A0000000000000000000018,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A000000000000000000002A /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5A000000000000000000002B /* Check the game is built */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Check the game is built";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ ! -f \"$SRCROOT/TrackLab/web/index.html\" ]; then\n  echo \"error: The game is missing. Run: npm install && npm run ios\"\n  exit 1\nfi\n";
+		};
+		5A0000000000000000000032 /* TrackLab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A000000000000000000003E;
+			buildPhases = (5A000000000000000000002B, 5A0000000000000000000028, 5A000000000000000000002A, 5A0000000000000000000029, );
+			buildRules = ();
+			dependencies = ();
+			name = TrackLab;
+			productName = TrackLab;
+			productReference = 5A000000000000000000001E;
+			productType = "com.apple.product-type.application";
+		};
+		5A0000000000000000000033 /* Project object */ = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; };
+			buildConfigurationList = 5A000000000000000000003D;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, );
+			mainGroup = 5A000000000000000000001F;
+			productRefGroup = 5A0000000000000000000021;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (5A0000000000000000000032, );
+		};
+		5A0000000000000000000046 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				SDKROOT = iphoneos;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		5A0000000000000000000047 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		5A0000000000000000000048 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Track Lab";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.racing-games";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UIStatusBarHidden = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.joshg263.tracklab;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		5A0000000000000000000049 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Track Lab";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.racing-games";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UIStatusBarHidden = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.joshg263.tracklab;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		5A000000000000000000003D = {isa = XCConfigurationList; buildConfigurations = (5A0000000000000000000046, 5A0000000000000000000047, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		5A000000000000000000003E = {isa = XCConfigurationList; buildConfigurations = (5A0000000000000000000048, 5A0000000000000000000049, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 5A0000000000000000000033;
+}

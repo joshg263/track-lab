@@ -10,7 +10,7 @@ import { surfaceAt } from '../src/core/track.ts';
 import { decodeLayout, encodeLayout } from '../src/core/share.ts';
 import { PIT, inLane } from '../src/core/pits.ts';
 import { APEX, EXIT } from '../src/core/kerbs.ts';
-import { feelOf, motors, steeringWeight } from '../src/core/feel.ts';
+import { feelOf, iphone, motors, steeringWeight } from '../src/core/feel.ts';
 import { axis, pedals, reach } from '../src/core/stick.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
@@ -212,6 +212,11 @@ test('feel: steering builds then goes light, and slip, kerbs and brakes each say
   car.place(60, 60); for (let q = 0; q < 60; q++) car.step({ steer: 0, throttle: 0, brake: 1 }, 1 / 240);
   const straight = car.lock; for (let q = 0; q < 60; q++) car.step({ steer: 1, throttle: 0, brake: 1 }, 1 / 240);
   assert.ok(straight < 0.1 && car.lock > 0.3, `brakes: straight ${straight}, turning ${car.lock}`);
+  // iPhone app: every figure stays in range, grip builds, and a gear change knocks.
+  const buzz = (o: object, shift = false) => iphone({ ...calm, ...o }, 0.01, 0, 0, shift);
+  assert.ok(buzz({ front: 0.9 })[0] > buzz({ front: 0.5 })[0] && buzz({ front: 0.5 })[0] > buzz({ front: 0.2 })[0]);
+  assert.ok(buzz({ kerbL: true })[2] > 0.5 && buzz({}, true)[4] > 0);
+  for (const o of [{ front: 9, rear: 9, lock: 1, spin: 1, rough: 1, hit: 1, kerbR: true }, { speed: 0 }]) assert.ok(buzz(o).every((v) => v >= 0 && v <= 1));
   // One wheel on a kerb is enough.
   const k = folded.kerbL.findIndex((v) => v > 0); car.place(k * folded.ds, 40); car.i = k; car.l = folded.half - 0.6;
   assert.ok(feelOf(car).kerbL && !feelOf(car).kerbR && motors(feelOf(car), 0).big > 0.5); assert.ok(i > 0);

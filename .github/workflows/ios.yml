@@ -1,0 +1,36 @@
+name: iPhone app
+on:
+  workflow_dispatch:
+  push:
+    paths: ['ios/**', 'scripts/ios.mjs', 'src/rumble.ts', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run ios
+      - name: Compile for a real iPhone
+        run: xcodebuild -project ios/TrackLab.xcodeproj -target TrackLab -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/ios/build" -quiet build
+      - name: Compile for the simulator
+        run: xcodebuild -project ios/TrackLab.xcodeproj -target TrackLab -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/ios/build" -quiet build
+      - name: Launch and drive
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print(next(d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')))")
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
+          xcrun simctl install "$ID" ios/build/Debug-iphonesimulator/TrackLab.app
+          xcrun simctl launch "$ID" com.joshg263.tracklab -selftest
+          sleep 75
+          xcrun simctl io "$ID" screenshot ios/build/screen.png
+          xcrun simctl spawn "$ID" log show --last 3m --style compact --predicate 'eventMessage CONTAINS "TrackLab "' | grep "TrackLab " | tail -30 | tee ios/build/log.txt
+          sips -Z 700 -s format jpeg -s formatOptions 45 ios/build/screen.png --out ios/build/screen.jpg > /dev/null
+          echo "SCREEN-BEGIN"; base64 -i ios/build/screen.jpg | fold -w 200; echo "SCREEN-END"
+          grep -q "TrackLab haptics #" ios/build/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screen, path: ios/build/screen.png, if-no-files-found: ignore }

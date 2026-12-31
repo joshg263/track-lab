@@ -35,3 +35,8 @@ logs/
 node_modules/
 dist/
 .vercel/
+
+# iPhone app
+ios/TrackLab/web/
+ios/build/
+xcuserdata/

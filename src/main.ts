@@ -22,7 +22,7 @@ import { buildTrack, type Corner, type Layout, type Track } from './core/track.t
 import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
 import { decodeLayout, encodeLayout } from './core/share.ts';
 import { feelOf, talk, type Feel } from './core/feel.ts';
-import { Rumble, canRumble } from './rumble.ts';
+import { Rumble, appCopy, canRumble, inApp } from './rumble.ts';
 import { axis, pedals, reach } from './core/stick.ts';
 import { Car, autopilot, type Controls } from './core/car.ts';
 import { Carver, GroundMesh } from './world/ground.ts';
@@ -506,7 +506,7 @@ function drive(dt: number) {
   if (car.inPit !== pitted) { pitted = car.inPit; if (pitted) say('Pit limiter on: 80 km/h until the end of the wall.'); }
   placeCar(); driveCamera(dt); shadowAround(model.root.position, 75);
   const f = feelOf(car); sound.update(car.rpm, car.throttle, f); showGrip(f);
-  if (!auto) rumble.update(f, gamepad(), document.body.classList.contains('thumbs')); else rumble.stop(gamepad());
+  if (!auto) rumble.update(f, gamepad(), document.body.classList.contains('thumbs'), car); else rumble.stop(gamepad());
   $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = String(car.gear);
   $('brk').style.setProperty('--v', String(car.brake)); $('thr').style.setProperty('--v', String(car.throttle));
   $('lap').textContent = fmt(lapTime);
@@ -560,7 +560,7 @@ addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', 
 const press = (id: string, fn: () => void) => { $(id).addEventListener('click', () => { fn(); if (mode === 'drive') ($(id) as HTMLElement).blur(); }); };
 press('drive', () => enterDrive(false)); press('watch', () => enterDrive(true)); press('open', openMenu);
 press('hdrive', () => enterDrive(false)); press('hwatch', () => enterDrive(true)); press('hedit', goEdit); press('gohome', goHome);
-press('buzz', () => { rumble.on = !rumble.on; $('buzz').textContent = `Rumble: ${rumble.on ? 'on' : 'off'}`; });
+press('buzz', () => { rumble.on = !rumble.on; if (!rumble.on) rumble.stop(gamepad()); $('buzz').textContent = `Rumble: ${rumble.on ? 'on' : 'off'}`; });
 press('resume', () => menu.close()); press('medit', () => { exitDrive(); menu.close(); }); press('mhome', () => { goHome(); menu.close(); });
 press('setup', () => { document.body.classList.toggle('setup'); if (selected >= 0) select(-1); });
 press('undo', () => travel(undoStack, redoStack)); press('redo', () => travel(redoStack, undoStack));
@@ -568,8 +568,9 @@ press('auto', () => setAuto(!auto)); press('cam', () => { nextView(); });
 press('aid', () => { lineAid.value = lineAid.value ? 0 : 1; $('aid').setAttribute('aria-pressed', String(!!lineAid.value)); });
 press('mute', () => { sound.on = !sound.on; sound.level(); $('mute').setAttribute('aria-pressed', String(sound.on)); });
 press('share', async () => {
-  const url = `${location.origin}${location.pathname}#${encodeLayout(layout)}`, b = $('share');
-  try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { history.replaceState(null, '', url); b.textContent = 'Link is in the address bar'; }
+  const url = `${inApp() ? 'https://track-lab-gamma.vercel.app/' : location.origin + location.pathname}#${encodeLayout(layout)}`, b = $('share');
+  if (inApp()) { appCopy(url); b.textContent = 'Link copied'; }
+  else try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { history.replaceState(null, '', url); b.textContent = 'Link is in the address bar'; }
   setTimeout(() => (b.textContent = 'Copy link'), 2200);
 });
 for (const id of ['layout', 'pick']) $(id).addEventListener('change', () => {

@@ -39,3 +39,14 @@ export function motors(f: Feel, now: number) {
   const kerb = f.kerbL || f.kerbR ? 0.65 * unit(f.speed / 15) : 0;
   return { small: unit(Math.max(small, f.spin * 0.45)), big: unit(Math.max(kerb, f.rough * 0.7, f.lock * 0.55 * chatter, f.hit)) };
 }
+
+// The iPhone app can vary strength and sharpness freely, so it says more than two motors can.
+// Order matches ios/TrackLab/Haptics.swift: hum, its sharpness, thump, its sharpness, knock.
+export function iphone(f: Feel, now: number, throttle: number, brake: number, shifted: boolean): [number, number, number, number, number] {
+  const slip = Math.max(f.front, f.rear), going = unit(f.speed / 12), beat = (hz: number) => (Math.sin(now * 2 * Math.PI * hz) > 0 ? 1 : 0.1);
+  // A faint engine and brake texture, then the tyres building smoothly. Past the limit it breaks into a chatter.
+  const pedals = going * Math.max(throttle * 0.1, brake * 0.18), grip = slip > 1 ? unit(0.6 + (slip - 1) * 0.4) * beat(12) : 0.6 * talk(slip) ** 1.2;
+  const hum = Math.max(pedals, grip, f.spin * 0.6 * beat(15));
+  const kerb = f.kerbL || f.kerbR ? unit(f.speed / 12) * beat(Math.min(22, ribRate(f.speed))) : 0;
+  return [unit(hum), slip > 1 ? 0.85 : 0.25 + 0.4 * talk(slip), unit(Math.max(kerb, f.rough * 0.7 * beat(9), f.lock * 0.8 * beat(14))), kerb ? 0.45 : f.lock > f.rough ? 0.8 : 0.1, Math.max(f.hit, shifted ? 0.4 : 0)];
+}
