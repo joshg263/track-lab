@@ -15,7 +15,9 @@ The app is a browser game-style editor on real elevation data for the Nishiwaki 
 - **Shape the lap.** Drag a corner, drag a + to add one, and set each corner's radius, height and banking. The road is fitted to the ground within your slope and digging limits, and the hillside is cut or filled to match.
 - **Drive it.** Cockpit, chase and overhead cameras, with keyboard, gamepad or touch controls. "Drive from here" drops you in just before the corner you are working on. An autopilot will lap for you.
 - **Run-off that sizes itself.** On every edit, simulated cars leave the road all round the lap: some lose grip at racing speed, some arrive carrying extra speed after a brake problem. Each slows on the run-off surface until it stops or reaches the barrier. Barriers move out until the hit is survivable, or as far as there is room. You can choose gravel or asphalt per corner.
-- **Grandstands.** Placed where they add the most: corners in view, close action, and parts of the lap no other stand sees. Tap one to see what it sees, or watch a lap from its seats.
+- **Racing line and kerbs.** The line is worked out from lap time and uses the full road. Raised kerbs go where it clips an apex, and dropped kerbs where it runs wide at the exit.
+- **Pits and paddock.** A drivable pit lane, garages, race control and paddock beside the start straight, on either side. The pit limiter holds 80 km/h.
+- **Grandstands.** One long main stand opposite the pits, then stands at the corners that add the most: corners in view, close action, and parts of the lap no other stand sees. Tap one to see what it sees, or watch a lap from its seats.
 - **Compare. Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
 
 One set of car figures drives both the lap estimate and the car: downforce, drag, engine power, shared tyre grip for turning and braking, and lighter or heavier grip over crests and dips. It is meant to be believable, not a validated model of a real car.
@@ -26,6 +28,12 @@ From the FIA's [Appendix O (2026)](https://www.fia.com/system/files/documents/ap
 
 Appendix O leaves the sizing itself to simulation, so these are our own assumptions, all in `src/core/runoff.ts`: tyre grip while sliding, deceleration in gravel (1.15 g after a 5 m skim) and on grass, 20% lost braking for the brake-problem case, and a target of 54 km/h into an energy-absorbing barrier. This is a design aid, not a homologation check.
 
+### Kerbs and pits: what is regulation and what is ours
+
+Kerbs: the FIA's [circuit drawing format](https://www.fia.com/file/2900/download?token=7ZCYPbld) puts them outside the track edge, and pairs a rising type (5 cm at the back) with apexes and a dropped type (5 cm below the track) with corner exits. We found no published rule for where along a corner they start and stop, so length and position follow the racing line.
+
+Pits: Appendix O advises a pit lane at least 12 m wide beside the starting straight, with a pit wall and signalling platform between them. Ramp lengths, garage and paddock sizes, 11 teams and the 80 km/h limit are ours. As with run-off, both documents were read through search extracts.
+
 Not built yet: bridges, ghost laps, other sites, and overtaking or flow scoring.
 
 ```bash
@@ -35,7 +43,7 @@ npm test         # lap, physics and link checks
 npm run build
 ```
 
-Code: `src/core` (terrain, track, lap time, car; no graphics, tested in Node), `src/world` (rendering) and `src/main.ts` (app). The road-height fit and racing line come from the work in pull requests 12 and 15.
+Code: `src/core` (terrain, track, lap time, car; no graphics, tested in Node), `src/world` (rendering) and `src/main.ts` (app). The road-height fit comes from the work in pull request 12.
 
 ## The original viewer
 

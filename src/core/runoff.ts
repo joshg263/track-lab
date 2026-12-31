@@ -115,19 +115,26 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
         const dx = t.x[j] - t.x[i], dy = t.y[j] - t.y[i], f = nx * dx + ny * dy;
         if (f > 0.5) q = Math.min(q, (dx * dx + dy * dy) / (2 * f) - SERVICE * 0.5 - 0.7 * Math.abs(t.z[i] - t.z[j]));
       }
+      // Keep other stretches' run-off out of the paddock.
+      if (t.pit) for (const j of grid.near(t.x[i], t.y[i], q + 100, near)) {
+        if (!t.pit.flat[j] || t.pit.flat[i]) continue;
+        while (q > half + 5) { const dx = t.x[i] + nx * q - t.x[j], dy = t.y[i] + ny * q - t.y[j], l = (-dx * t.ty[j] + dy * t.tx[j]) * t.pit.side; if (Math.abs(dx * t.tx[j] + dy * t.ty[j]) < 6 && l > -5 && l < t.pit.flat[j] + SERVICE) q -= 2; else break; }
+      }
       lim[i] = Math.max(half + 2, q);
     }
     const mn = new Float64Array(n);
     for (let i = 0; i < n; i++) { let q = 1e9; for (let d = -5; d <= 5; d++) q = Math.min(q, lim[mod(i + d, n)]); mn[i] = q; }
     // Close gently toward pinch points too.
     for (let p = 0; p < 2; p++) { for (let i = 0; i < n; i++) mn[(i + 1) % n] = Math.min(mn[(i + 1) % n], mn[i] + 1.1 * ds); for (let i = n - 1; i >= 0; i--) mn[i] = Math.min(mn[i], mn[(i + 1) % n] + 1.1 * ds); }
-    const bar = smooth(mn, 2.5);
+    const bar = smooth(mn, 2.5), pit = t.pit?.side === side ? t.pit : null;
+    if (pit) for (let i = 0; i < n; i++) if (pit.edge[i]) bar[i] = want[i] = pit.edge[i];
     const tar = new Float64Array(n), gra = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const depth = bar[i] - half, on = Math.min(1, Math.max(0, (depth - 13) / 8)), kind = info[owner[i]].surface;
       tar[i] = STRIP + (kind === 'asphalt' ? (depth > 45 ? depth * 0.62 : depth) - STRIP : 0) * on;
       gra[i] = kind === 'asphalt' ? (depth > 45 ? depth * 0.62 : depth + 3) : STRIP + 1.5 + (1 - on) * (depth - STRIP);
     }
+    if (pit) for (let i = 0; i < n; i++) if (pit.edge[i]) { tar[i] = STRIP; gra[i] = 200; }
     return { bar, tarOut: smooth(tar, 4), graIn: smooth(gra, 4), hit: new Float64Array(n), want };
   };
   let left = fit(1), right = fit(-1);

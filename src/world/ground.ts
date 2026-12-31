@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Terrain } from '../core/terrain.ts';
-import { BATTER, BATTER_REACH, SERVICE, sectionHeight, type Track } from '../core/track.ts';
+import { BATTER, BATTER_REACH, sectionHeight, type Track } from '../core/track.ts';
+import { signed } from '../core/pits.ts';
 import { NOISE } from './glsl.ts';
 
 const CHUNK = 120, NEAR_STEP = 2.5, FAR_STEP = 12, SKIRT = 7;
@@ -15,8 +16,7 @@ export class Carver {
   readonly track: Track; private terrain: Terrain;
   constructor(track: Track, terrain: Terrain) {
     this.track = track; this.terrain = terrain;
-    this.flatL = track.barL.map((v) => v + SERVICE) as Float64Array;
-    this.flatR = track.barR.map((v) => v + SERVICE) as Float64Array;
+    this.flatL = track.flatL; this.flatR = track.flatR;
     this.widest = Math.max(...this.flatL, ...this.flatR);
   }
   // Is any earthworks edge within r of this point?
@@ -60,8 +60,9 @@ export class Carver {
     const dx = x - t.x[at], dy = y - t.y[at];
     const l = -dx * t.ty[at] + dy * t.tx[at], a = dx * t.tx[at] + dy * t.ty[at];
     const flat = l > 0 ? this.flatL[at] : this.flatR[at];
+    const bar = l > 0 ? t.barL[at] : t.barR[at];
     if (out.dist < flat) {
-      out.h = sectionHeight(t, at, l) + t.grade[at] * a - 0.45 * (1 - ss(flat - SERVICE + 0.4, flat - SERVICE + 3, Math.abs(l)));
+      out.h = sectionHeight(t, at, l) + t.grade[at] * a - 0.45 * (1 - ss(bar + 0.4, bar + 3, Math.abs(l)));
       out.corridor = 1;
     } else {
       let h = lo <= hi ? Math.min(hi, Math.max(lo, T)) : (lo + hi) / 2;
@@ -82,6 +83,10 @@ export class Carver {
     const walls = new Set<number>();
     for (let i = 0; i < t.n; i += 3) for (const l of [t.barL[i], -t.barR[i]]) walls.add(Math.round((t.y[i] + t.tx[i] * l - y0) / step) * w + Math.round((t.x[i] - t.ty[i] * l - x0) / step));
     for (const o of walls) if (o >= 0 && o < a.length) a[o] += 1.1;
+    // So does the pit building.
+    const p = t.pit, roof = new Set<number>();
+    if (p) for (let i = 0; i < t.n; i += 2) { const q = signed(t, i); if (q < p.boxFrom || q > p.boxTo) continue; for (const d of [21, 27, 33]) { const l = (t.half + d) * p.side; roof.add(Math.round((t.y[i] + t.tx[i] * l - y0) / step) * w + Math.round((t.x[i] - t.ty[i] * l - x0) / step)); } }
+    for (const o of roof) if (o >= 0 && o < a.length) a[o] += 9;
     return (x: number, y: number) => {
       const u = Math.min(w - 1.001, Math.max(0, (x - x0) / step)), v = Math.min(h - 1.001, Math.max(0, (y - y0) / step)), i = u | 0, j = v | 0, p = u - i, q = v - j, o = j * w + i;
       return (a[o] * (1 - p) + a[o + 1] * p) * (1 - q) + (a[o + w] * (1 - p) + a[o + w + 1] * p) * q;

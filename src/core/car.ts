@@ -1,4 +1,5 @@
 import { CAR, G, PEAK_SLIP, WHEELBASE, loadPerKg } from './vehicle.ts';
+import { PIT, inLane } from './pits.ts';
 import { sectionHeight, surfaceAt, type Track, type Under } from './track.ts';
 
 export interface Controls { steer: number; throttle: number; brake: number } // steer: left positive, -1..1
@@ -49,7 +50,12 @@ export class Car {
     this.surface = surfaceAt(t, bi, this.l);
   }
 
+  // The limiter line is 40 m before the pit wall starts.
+  get inPit() { const p = this.track.pit, i = this.i; return !!p && inLane(p, i, this.l) && !!(p.wall[i] || p.wall[(i + Math.round(40 / this.track.ds)) % this.track.n]); }
+
   step(c: Controls, dt: number) {
+    // Pit limiter: 80 km/h between the walls.
+    if (this.inPit && this.vx > PIT.limit) c = { steer: c.steer, throttle: 0, brake: Math.max(c.brake, clamp((this.vx - PIT.limit) * 0.6, 0, 0.8)) };
     const t = this.track, m = CAR.mass, i = this.i;
     this.throttle = c.throttle; this.brake = c.brake; this.hit = 0;
     const v = Math.max(this.vx, 0.5);
@@ -119,9 +125,15 @@ export class Car {
   private barrier() {
     const t = this.track, i = this.i, side = Math.sign(this.l) || 1;
     const lim = (side > 0 ? t.barL[i] : t.barR[i]) - CAR.halfWidth - 0.2;
-    const over = Math.abs(this.l) - lim;
+    let over = Math.abs(this.l) - lim, way = side;
+    const p = t.pit;
+    if (p && p.side === side && p.wall[i]) { // the pit wall stops you from either side
+      const at = Math.abs(this.l), pad = CAR.halfWidth + 0.2;
+      if (at < p.wallAt + 1) over = at - (p.wallAt - pad);
+      else if (at < p.wallAt + PIT.wall + pad) { over = p.wallAt + PIT.wall + pad - at; way = -side; }
+    }
     if (over <= 0) return;
-    const nx = -t.ty[i] * side, ny = t.tx[i] * side; // outward
+    const nx = -t.ty[i] * way, ny = t.tx[i] * way; // toward the barrier
     this.x -= nx * over; this.y -= ny * over;
     const c = Math.cos(this.heading), s = Math.sin(this.heading);
     let wx = this.vx * c - this.vy * s, wy = this.vx * s + this.vy * c;

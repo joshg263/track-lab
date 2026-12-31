@@ -1,7 +1,9 @@
 import type { Track } from './track.ts';
 
-export interface Stand { x: number; y: number; h: number; face: number; width: number; s: number; corners: number; share: number; sees: Uint8Array; main: boolean }
-export const STAND_DEPTH = 15, STAND_ROWS = 14;
+export interface Stand { x: number; y: number; h: number; face: number; modules: number; width: number; s: number; corners: number; share: number; sees: Uint8Array; main: boolean; turn: number }
+export const MODULE = 22, ROWS = 22, MAIN_ROWS = 34, RUN = 0.85, RISE = 0.5;
+export const depthOf = (main: boolean) => (main ? MAIN_ROWS : ROWS) * RUN + 1;
+export const seatHeight = (main: boolean) => 2 + (main ? MAIN_ROWS : ROWS) * RISE * 0.6;
 const mod = (i: number, n: number) => ((i % n) + n) % n;
 
 // Which pieces of the lap can a seat see? Straight sight lines over the finished ground.
@@ -9,58 +11,70 @@ export function visible(t: Track, height: (x: number, y: number) => number, ex: 
   const m = Math.floor(t.n / step), out = new Uint8Array(m), fx = Math.cos(face), fy = Math.sin(face);
   for (let q = 0; q < m; q++) {
     const i = q * step, dx = t.x[i] - ex, dy = t.y[i] - ey, d = Math.hypot(dx, dy);
-    if (d > 600 || dx * fx + dy * fy < d * 0.17) continue;
+    if (d > 600 || dx * fx + dy * fy < d * 0.12) continue;
     const top = t.z[i] + 0.8; let ok = 1;
-    for (let u = 22; u < d - 8; u += 12) if (height(ex + (dx * u) / d, ey + (dy * u) / d) > eye + ((top - eye) * u) / d) { ok = 0; break; }
+    for (let u = 24; u < d - 8; u += 12) if (height(ex + (dx * u) / d, ey + (dy * u) / d) > eye + ((top - eye) * u) / d) { ok = 0; break; }
     out[q] = ok;
   }
   return out;
 }
 
-// Main stand on the start straight, then the spots that add the most: corners seen, close action, new parts of the lap.
+// One long main stand facing the pits, then stands that each belong to a corner: outside the braking zone,
+// the apex or the exit, wherever seats see the most that other stands don't.
 export function placeStands(t: Track, height: (x: number, y: number) => number, inside: (x: number, y: number) => boolean, count: number): Stand[] {
   if (count < 1) return [];
-  const step = 12, m = Math.floor(t.n / step), width = 44;
+  const step = 12, m = Math.floor(t.n / step);
   const action = new Float64Array(m); // braking and turning are worth watching
   for (let q = 0; q < m; q++) { const i = q * step, dv = Math.abs(t.speed[mod(i + 8, t.n)] - t.speed[mod(i - 8, t.n)]); action[q] = 0.5 + Math.min(1.5, Math.abs(t.k[i]) * 90) + Math.min(1.2, dv / 8); }
-  const all: (Stand & { set: number })[] = [];
-  const clear = (x: number, y: number, face: number) => {
-    if (!inside(x, y)) return false;
-    const cx = Math.cos(face), cy = Math.sin(face);
-    for (const [a, b] of [[0, 0], [0, 1], [0, -1], [1, 0.5], [1, -0.5], [0.5, 1], [0.5, -1]]) {
-      const px = x - cx * a * STAND_DEPTH - cy * b * width * 0.5, py = y - cy * a * STAND_DEPTH + cx * b * width * 0.5;
-      for (let i = 0; i < t.n; i += 4) {
-        const dx = px - t.x[i], dy = py - t.y[i], d = Math.hypot(dx, dy); if (d > 125) continue;
-        const l = -dx * t.ty[i] + dy * t.tx[i];
-        if (d < (l > 0 ? t.barL[i] : t.barR[i]) + 2.5) return false;
+  const spot = (i: number, side: number, modules: number, main: boolean): Stand | null => {
+    const nx = -t.ty[i] * side, ny = t.tx[i] * side, w = modules * MODULE, deep = depthOf(main);
+    const bar = side > 0 ? t.barL : t.barR, hits = side > 0 ? t.runoff!.left.hit : t.runoff!.right.hit;
+    let set = 0, danger = 0; const span = Math.ceil(w / 2 / t.ds);
+    for (let d = -span; d <= span; d += 3) danger = Math.max(danger, hits[mod(i + d, t.n)]);
+    // Straight block: stand back far enough that the barrier's curve clears the front row.
+    for (let d = -span; d <= span; d += 3) { const j = mod(i + d, t.n), l = bar[j] * side, bx = t.x[j] - t.ty[j] * l - t.x[i], by = t.y[j] + t.tx[j] * l - t.y[i]; if (Math.abs(bx * t.tx[i] + by * t.ty[i]) < w / 2 + 3) set = Math.max(set, bx * nx + by * ny); }
+    if (set > bar[i] + 22) return null;
+    set += 5 + Math.min(10, danger * 0.5);
+    const x = t.x[i] + nx * set, y = t.y[i] + ny * set; let lo = 1e9, hi = -1e9;
+    for (let a = -w / 2; a <= w / 2 + 0.1; a += w / (modules * 2)) for (const b of [0, deep / 2, deep]) {
+      const px = x + t.tx[i] * a + nx * b, py = y + t.ty[i] * a + ny * b; if (!inside(px, py)) return null;
+      for (let j = 0; j < t.n; j += 6) {
+        const dx = px - t.x[j], dy = py - t.y[j], d = Math.hypot(dx, dy); if (d > 135) continue;
+        const l = -dx * t.ty[j] + dy * t.tx[j], al = Math.abs(dx * t.tx[j] + dy * t.ty[j]) < 7 ? Math.abs(l) : d;
+        if (al < (l > 0 ? Math.max(t.barL[j], t.flatL[j] - 6) : Math.max(t.barR[j], t.flatR[j] - 6)) + 2.5) return null;
       }
+      const h = height(px, py); lo = Math.min(lo, h); hi = Math.max(hi, h - b * 0.35);
     }
-    return true;
+    if (hi - lo > 11 || Math.abs(hi - t.z[i]) > 26) return null;
+    return { x, y, h: hi, face: Math.atan2(-ny, -nx), modules, width: w, s: i * t.ds, corners: 0, share: 0, sees: new Uint8Array(m), main, turn: 0 };
   };
-  for (let i = 0; i < t.n; i += Math.round(36 / t.ds)) for (const side of [1, -1]) {
-    if (Math.min(i, t.n - i) * t.ds < 45) continue; // the start gantry would block the view
-    const bar = side > 0 ? t.barL : t.barR, hit = side > 0 ? t.runoff!.left.hit : t.runoff!.right.hit;
-    let danger = 0; for (let d = -15; d <= 15; d++) danger = Math.max(danger, hit[mod(i + d, t.n)]);
-    const set = bar[i] + 5 + Math.min(14, danger * 0.7), nx = -t.ty[i] * side, ny = t.tx[i] * side;
-    const x = t.x[i] + nx * set, y = t.y[i] + ny * set, face = Math.atan2(-ny, -nx);
-    if (!clear(x, y, face)) continue;
-    const h = Math.max(height(x, y), height(x + nx * STAND_DEPTH, y + ny * STAND_DEPTH) - 4);
-    if (Math.abs(h - t.z[i]) > 26) continue;
-    const sees = visible(t, height, x + nx * 7, y + ny * 7, h + 7.5, face, step);
-    let share = 0; for (const v of sees) share += v;
-    const corners = t.corners.filter((c) => sees[Math.min(m - 1, Math.round(c.s / t.ds / step))]).length;
-    all.push({ x, y, h, face, width, s: i * t.ds, corners, share: share / m, sees, main: false, set });
-  }
+  const look = (g: Stand) => {
+    const b = depthOf(g.main) * 0.55;
+    g.sees = visible(t, height, g.x - Math.cos(g.face) * b, g.y - Math.sin(g.face) * b, g.h + seatHeight(g.main) + 1, g.face, step);
+    let c = 0; for (const v of g.sees) c += v;
+    g.share = c / m; g.corners = t.corners.filter((q) => g.sees[Math.min(m - 1, Math.round(q.s / t.ds / step))]).length; return g;
+  };
   const picked: Stand[] = [], seen = new Float64Array(m);
   const take = (c: Stand) => { picked.push(c); for (let q = 0; q < m; q++) seen[q] += c.sees[q]; };
-  const start = all.filter((c) => mod(c.s + 160, t.length) < 320).sort((a, b) => b.share - a.share)[0];
-  if (start) { start.main = true; take(start); }
+
+  const p = t.pit, centre = p ? (p.boxFrom + p.boxTo) / 2 : 0;
+  main: for (let long = 12; long >= 3; long--) for (const side of p ? [-p.side] : [1, -1]) for (const shift of [0, -30, 30, -60, 60, -90, 90]) {
+    const g = spot(mod(Math.round((centre + shift) / t.ds), t.n), side, long, true); if (g) { take(look(g)); break main; }
+  }
+  const all: Stand[] = [];
+  t.corners.forEach((c, turn) => {
+    for (let d = -88; d <= 132; d += 22) for (const side of [1, -1]) {
+      const i = mod(Math.round((c.s + d) / t.ds), t.n), s = i * t.ds > t.length / 2 ? i * t.ds - t.length : i * t.ds;
+      if (p && s > p.from - 20 && s < p.to + 20) continue; // the straight belongs to the main stand
+      for (const long of [5, 4, 3]) { const g = spot(i, side, long, false); if (g) { g.turn = turn + 1; all.push(look(g)); break; } }
+    }
+  });
   while (picked.length < count) {
     let best: Stand | null = null, bs = 0;
     for (const c of all) {
-      if (picked.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 130)) continue;
-      let v = 0; for (let q = 0; q < m; q++) if (c.sees[q]) { const i = q * step, d = Math.hypot(t.x[i] - c.x, t.y[i] - c.y); v += (action[q] / (1 + (d / 260) ** 2)) / (1 + 1.4 * seen[q]); }
-      if (v > bs) { bs = v; best = c; }
+      if (picked.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < (o.width + c.width) / 2 + 70 || (o.turn === c.turn && o.turn))) continue;
+      let v = 0; for (let q = 0; q < m; q++) if (c.sees[q]) { const i = q * step, d = Math.hypot(t.x[i] - c.x, t.y[i] - c.y); v += (action[q] / (1 + (d / 240) ** 2)) / (1 + 1.4 * seen[q]); }
+      v *= 0.7 + 0.08 * c.modules; if (v > bs) { bs = v; best = c; }
     }
     if (!best) break;
     take(best);

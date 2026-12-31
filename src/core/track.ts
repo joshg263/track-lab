@@ -1,11 +1,14 @@
 import { fitProfile } from './vertical_profile.js';
-import { buildDriveProfile } from './racing_line.js';
-import { solveLap } from './laptime.ts';
+import { racingLine } from './line.ts';
+import { smooth } from './smooth.ts';
+import { placeKerbs } from './kerbs.ts';
+import { inLane, planPit, type Pit, type PitChoice } from './pits.ts';
+export { smooth };
 import { FALL_MAX, RISE_MAX, STRIP, sizeRunoff, type CornerRunoff, type RunoffSide, type Surface } from './runoff.ts';
 
 // A corner is where two straights would meet, plus how it is rounded off.
 export interface Corner { x: number; y: number; r: number; bank: number; dz: number; surf?: Surface }
-export interface Layout { name: string; width: number; dig: number; grade: number; stands: number; corners: Corner[] }
+export interface Layout { name: string; width: number; dig: number; grade: number; stands: number; pit?: PitChoice; corners: Corner[] }
 export type Ground = (x: number, y: number) => number;
 
 export const KERB = 1.3;
@@ -20,6 +23,9 @@ export interface Track {
   tx: Float64Array; ty: Float64Array;      // unit tangent; left normal is (-ty, tx)
   k: Float64Array; kv: Float64Array; grade: Float64Array; camber: Float64Array;
   barL: Float64Array; barR: Float64Array;  // barrier distance from the centreline
+  flatL: Float64Array; flatR: Float64Array; // level ground each side
+  kerbL: Uint8Array; kerbR: Uint8Array;
+  pit: Pit | null;
   runoff: { left: RunoffSide; right: RunoffSide; corners: CornerRunoff[] } | null;
   line: Float64Array; lineK: Float64Array; speed: Float64Array; speedAt: Float64Array;
   lapTime: number; topSpeed: number;
@@ -29,21 +35,6 @@ export interface Track {
 }
 
 const mod = (i: number, n: number) => ((i % n) + n) % n;
-
-export function smooth(a: Float64Array, sigma: number): Float64Array {
-  const n = a.length, rad = Math.min(Math.ceil(sigma * 3), (n - 1) >> 1);
-  if (rad < 1) return a.slice();
-  const w: number[] = [];
-  let sum = 0;
-  for (let k = -rad; k <= rad; k++) { const g = Math.exp((-0.5 * k * k) / (sigma * sigma)); w.push(g); sum += g; }
-  const out = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let k = -rad; k <= rad; k++) s += a[mod(i + k, n)] * w[k + rad];
-    out[i] = s / sum;
-  }
-  return out;
-}
 
 // Straights joined by arcs. Radii shrink when two corners would run into each other.
 function centreline(cs: Corner[]) {
@@ -155,7 +146,7 @@ function findCrossing(x: Float64Array, y: Float64Array): [number, number] | null
   return null;
 }
 
-export function buildTrack(layout: Layout, ground: Ground, quick = false): Track {
+export function buildTrack(layout: Layout, ground: Ground, quick = false, inside: (x: number, y: number) => boolean = () => true): Track {
   const raw = centreline(layout.corners);
   const m = raw.pts.length;
   // Even spacing first, so smoothing (the easement into each corner) is even too.
@@ -230,14 +221,9 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false): Track
   const half = layout.width / 2;
   let line = new Float64Array(n), lineK = k, speed = new Float64Array(n), speedAt = new Float64Array(n), lapTime = 0;
   if (!quick) {
-    const pts = Array.from(x, (_, i) => ({ x: x[i], y: y[i], z: z[i], distance: i * ds }));
-    const prof = buildDriveProfile(pts, { lapLengthM: length, trackWidthM: layout.width, marginM: 1.3 });
-    if (prof) line = smooth(Float64Array.from(prof.samples, (s: { offsetM: number }) => s.offsetM), 2) as Float64Array<ArrayBuffer>;
-    const lx = Float64Array.from(x, (q, i) => q - ty[i] * line[i]), ly = Float64Array.from(y, (q, i) => q + tx[i] * line[i]);
-    lineK = smooth(pathCurvature(lx, ly, 4), 2.5);
-    const lds = Float64Array.from(lx, (_, i) => Math.hypot(lx[(i + 1) % n] - lx[i], ly[(i + 1) % n] - ly[i]));
-    const lap = solveLap({ ds: lds, k: lineK, kv, grade, camber });
-    speed = lap.v as Float64Array<ArrayBuffer>; speedAt = lap.at as Float64Array<ArrayBuffer>; lapTime = lap.time;
+    const r = racingLine({ n, ds, half, x, y, tx, ty, k, kv, grade, camber });
+    line = r.line as Float64Array<ArrayBuffer>; lineK = r.lineK; lapTime = r.time;
+    speed = r.v as Float64Array<ArrayBuffer>; speedAt = r.at as Float64Array<ArrayBuffer>;
   }
   const corners = byS.map(({ s, i }) => {
     const c = Math.round(s / ds) % n;
@@ -250,21 +236,27 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false): Track
     return { index: i, s, radius: 1 / Math.max(peak, 1e-5), speed: slow, left };
   });
 
+  const none = new Float64Array(n);
   const track: Track = {
+    flatL: none, flatR: none, kerbL: new Uint8Array(n), kerbR: new Uint8Array(n), pit: null,
     n, ds, length, half, x, y, z, terrain, tx, ty, k, kv, grade, camber, barL: new Float64Array(n).fill(half + 10), barR: new Float64Array(n).fill(half + 10),
     line, lineK, speed, speedAt, lapTime, topSpeed: Math.max(...speed),
     corners, vertexS, vertexR: raw.radius, cut: 0, fill: 0, maxCut: 0, maxFill: 0, climb: 0, maxGrade: 0, runoff: null,
     profileOk: true, crossing: findCrossing(x, y),
   };
   if (!quick) {
+    [track.kerbL, track.kerbR] = placeKerbs(track);
+    track.pit = track.crossing ? null : planPit(track, inside, layout.pit);
     track.runoff = sizeRunoff(track, (i) => layout.corners[i].surf ?? null);
     track.barL = track.runoff.left.bar; track.barR = track.runoff.right.bar;
   }
-  const { barL, barR } = track;
+  const { barL, barR, pit } = track;
+  const flat = (bar: Float64Array, side: number) => Float64Array.from(bar, (v, i) => Math.max(v + SERVICE, pit?.side === side ? pit.flat[i] : 0));
+  track.flatL = flat(barL, 1); track.flatR = flat(barR, -1);
   let cut = 0, fill = 0, maxCut = 0, maxFill = 0, climb = 0, maxGrade = 0;
   for (let i = 0; i < n; i++) {
     const d = z[i] - terrain[i], q = Math.abs(d);
-    const vol = (q * (barL[i] + barR[i] + 2 * SERVICE) + (q * q) / BATTER) * ds;
+    const vol = (q * (track.flatL[i] + track.flatR[i]) + (q * q) / BATTER) * ds;
     if (d < 0) { cut += vol; maxCut = Math.max(maxCut, q); } else { fill += vol; maxFill = Math.max(maxFill, q); }
     climb += Math.max(0, z[(i + 1) % n] - z[i]);
     maxGrade = Math.max(maxGrade, Math.abs(grade[i]) * 100);
@@ -287,8 +279,8 @@ export function sectionHeight(t: Track, i: number, l: number) {
 export type Under = 'road' | 'kerb' | 'grass' | 'gravel' | 'asphalt';
 export function surfaceAt(t: Track, i: number, l: number): Under {
   const off = Math.abs(l) - t.half;
-  if (off < -0.6) return 'road';
-  if (off < KERB) return 'kerb';
+  if (off < -0.6 || inLane(t.pit, i, l)) return 'road';
+  if (off < KERB) return (l > 0 ? t.kerbL : t.kerbR)[i] ? 'kerb' : off < 0 ? 'road' : 'grass';
   const r = l > 0 ? t.runoff?.left : t.runoff?.right;
   if (!r || off < STRIP) return 'grass';
   if (off < r.tarOut[i]) return 'asphalt';

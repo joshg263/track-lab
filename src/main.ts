@@ -14,6 +14,8 @@ import layoutA from '../data/sites/nishiwaki_basin/layouts/layout_a_straight_hai
 import layoutB from '../data/sites/nishiwaki_basin/layouts/layout_b_elevation_sweep.json';
 import layoutC from '../data/sites/nishiwaki_basin/layouts/layout_c_arena.json';
 import version1 from '../data/sites/nishiwaki_basin/layouts/edits/version-1.json';
+import { inLane } from './core/pits.ts';
+import { depthOf, seatHeight } from './core/stands.ts';
 import { ASSUME, DEPTH_MIN } from './core/runoff.ts';
 import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
@@ -21,7 +23,7 @@ import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
 import { decodeLayout, encodeLayout } from './core/share.ts';
 import { Car, autopilot, type Controls } from './core/car.ts';
 import { Carver, GroundMesh } from './world/ground.ts';
-import { buildRoad, buildRunoff, lineAid } from './world/road.ts';
+import { buildPitGround, buildRoad, buildRunoff, lineAid } from './world/road.ts';
 import { Props } from './world/props.ts';
 import { buildCar } from './world/carModel.ts';
 import { buildSky, SUN } from './world/sky.ts';
@@ -79,9 +81,10 @@ let undoStack: Layout[] = [], redoStack: Layout[] = [];
 let selected = -1, lapChange = 0;
 let best: { time: number; at: Float32Array } | null = null;
 
+const roomy = (x: number, y: number) => terrain.inside(x, y, 45);
 function rebuild(previous?: number) {
   clearTimeout(settle);
-  track = buildTrack(layout, (x, y) => terrain.sample(x, y));
+  track = buildTrack(layout, (x, y) => terrain.sample(x, y), false, roomy);
   lapChange = previous ? track.lapTime - previous : 0;
   best = null;
   const carver = new Carver(track, terrain);
@@ -89,7 +92,7 @@ function rebuild(previous?: number) {
   if (road) { scene.remove(road); road.geometry.dispose(); }
   road = buildRoad(track); scene.add(road);
   if (apron) { scene.remove(apron); apron.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-  apron = buildRunoff(track); scene.add(apron);
+  apron = buildRunoff(track); apron.add(buildPitGround(track)); scene.add(apron);
   props.update(track, carver, layout.stands); stand = -1; drawFence(track);
   car = new Car(track); car.place(track.length - 230);
   drawRibbon(track); placeHandles(track); refreshUi(); drawMap(true);
@@ -240,7 +243,7 @@ function preview() {
   if (previewing) return; previewing = true;
   requestAnimationFrame(() => { previewing = false; if (mode !== 'design') return; const t = buildTrack(layout, (x, y) => terrain.sample(x, y), true); drawRibbon(t); placeHandles(t); fenceLine.visible = false;
     // Pause mid-drag and the run-off is worked out for the shape as it stands.
-    clearTimeout(settle); settle = window.setTimeout(() => { if (mode !== 'design') return; const full = buildTrack(layout, (x, y) => terrain.sample(x, y)); drawFence(full); if (selected >= 0) runoffNote(full); }, 110); });
+    clearTimeout(settle); settle = window.setTimeout(() => { if (mode !== 'design') return; const full = buildTrack(layout, (x, y) => terrain.sample(x, y), false, roomy); drawFence(full); if (selected >= 0) runoffNote(full); }, 110); });
 }
 const drop = (e: PointerEvent) => {
   if (!drag || e.pointerId !== drag.id) return;
@@ -296,7 +299,7 @@ function buildPanel() {
     button(row, 'Delete', removeSelected).disabled = layout.corners.length <= 4;
     button(row, 'Done', () => select(-1));
   } else if (props.stands[stand]) {
-    const g = props.stands[stand]; h.textContent = g.main ? 'Main grandstand' : `Grandstand ${stand + 1}`;
+    const g = props.stands[stand]; h.textContent = g.main ? 'Main grandstand' : `Turn ${g.turn} grandstand`;
     d.textContent = `Sees ${g.corners} of ${track.corners.length} corners and ${Math.round(g.share * 100)}% of the lap. The yellow stretches are in view.`;
     button(row, 'Watch from here', standView, 'primary'); button(row, 'Done', () => pickStand(-1));
   } else {
@@ -305,6 +308,10 @@ function buildPanel() {
     slider(p, 'Deepest dig', layout.dig, 0, 60, 2, (v) => `${v} m`, (v) => (layout.dig = v));
     slider(p, 'Steepest slope', layout.grade, 5, 20, 1, (v) => `${v}%`, (v) => (layout.grade = v));
     slider(p, 'Grandstands', layout.stands, 0, 14, 1, (v) => String(v), (v) => (layout.stands = v));
+    const l = document.createElement('label'), s = document.createElement('select'); l.append('Pits and paddock', s); l.className = 'pick';
+    const side = track.pit ? (track.pit.side > 0 ? 'left' : 'right') : 'no room';
+    s.add(new Option(layout.pit ? 'Automatic' : `Automatic (${side})`, '')); for (const [v, n] of [['left', 'Left side'], ['right', 'Right side'], ['none', 'None']]) s.add(new Option(n + (layout.pit === v && v !== 'none' && !track.pit ? ' (no room)' : ''), v)); s.value = layout.pit ?? '';
+    s.onchange = () => { const b = copy(layout); if (s.value) layout.pit = s.value as Layout['pit']; else delete layout.pit; commit(b); }; p.append(l);
   }
   if (row.children.length) p.append(row);
 }
@@ -418,8 +425,8 @@ function standCamera(dt: number) {
     let b = -1, bd = Infinity; all.forEach((g, i) => { const d = far(g) + (bin(g) ? 0 : 600); if (d < bd) { bd = d; b = i; } });
     if (b !== seat) { seat = b; seatHold = 2.5; gaze.copy(model.root.position); }
   }
-  const g = all[seat], up = 8; camera.up.set(0, 1, 0);
-  camera.position.set(g.x - Math.cos(g.face) * up * 1.3, g.h + up + 2, -(g.y - Math.sin(g.face) * up * 1.3));
+  const g = all[seat], back = depthOf(g.main) * 0.55, up = seatHeight(g.main) + (g.main ? 4.6 : 2); camera.up.set(0, 1, 0);
+  camera.position.set(g.x - Math.cos(g.face) * back, g.h + up, -(g.y - Math.sin(g.face) * back));
   gaze.lerp(model.root.position, 1 - Math.exp(-14 * dt)); camera.lookAt(gaze);
   camera.fov += (clamp(1500 / Math.max(20, camera.position.distanceTo(gaze)), 9, 52) - camera.fov) * (1 - Math.exp(-5 * dt)); camera.updateProjectionMatrix();
 }
@@ -450,6 +457,7 @@ function driveCamera(dt: number) {
   }
   camera.updateProjectionMatrix();
 }
+let pitted = false;
 function drive(dt: number) {
   acc = Math.min(acc + dt, 0.1); const h = 1 / 240; let c: Controls = { steer: 0, throttle: 0, brake: 0 }, hit = 0;
   while (acc >= h) {
@@ -457,10 +465,11 @@ function drive(dt: number) {
     const s = car.s;
     if (lastS > track.length * 0.75 && s < track.length * 0.25) finishLap();
     else if (lastS < track.length * 0.25 && s > track.length * 0.75) timing = false;
-    if (timing) { lapTime += h; if (Number.isNaN(rec[car.i])) rec[car.i] = lapTime; if (Math.abs(car.l) > track.half + 2.2) valid = false; }
+    if (timing) { lapTime += h; if (Number.isNaN(rec[car.i])) rec[car.i] = lapTime; if (Math.abs(car.l) > track.half + 2.2 && !inLane(track.pit, car.i, car.l)) valid = false; }
     lastS = s;
   }
   car.hit = hit;
+  if (car.inPit !== pitted) { pitted = car.inPit; if (pitted) say('Pit limiter on: 80 km/h until the end of the wall.'); }
   placeCar(); driveCamera(dt); shadowAround(model.root.position, 75);
   sound.update(car.rpm, car.throttle, car.speed, car.slip, car.surface === 'road' ? 0 : car.surface === 'asphalt' ? 0.15 : car.surface === 'kerb' ? 0.7 : 1);
   $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = String(car.gear);
@@ -489,6 +498,7 @@ function drawMap(fresh = false) {
     const x0 = Math.min(...track.x), x1 = Math.max(...track.x), y0 = Math.min(...track.y), y1 = Math.max(...track.y), s = (N - 44) / Math.max(x1 - x0, y1 - y0);
     mapT = { s, x: N / 2 - ((x0 + x1) / 2) * s, y: N / 2 + ((y0 + y1) / 2) * s };
     for (const [w, col] of [[13, '#0009'], [6, '#fff']] as const) { b.lineWidth = w; b.strokeStyle = col; b.lineJoin = 'round'; b.beginPath(); for (let i = 0; i < track.n; i += 3) b.lineTo(track.x[i] * s + mapT.x, mapT.y - track.y[i] * s); b.closePath(); b.stroke(); }
+    if (track.pit) { b.lineWidth = 3; b.strokeStyle = '#ffd21f'; b.beginPath(); for (let q = Math.ceil(track.pit.from / track.ds); q * track.ds < track.pit.to; q += 3) { const i = mod(q, track.n), l = track.pit.centre[i] * track.pit.side * 1.5; b.lineTo((track.x[i] - track.ty[i] * l) * s + mapT.x, mapT.y - (track.y[i] + track.tx[i] * l) * s); } b.stroke(); }
   }
   g.clearRect(0, 0, N, N); g.drawImage(mapBase, 0, 0); g.fillStyle = '#ff4530'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(car.x * mapT.s + mapT.x, mapT.y - car.y * mapT.s, 10, 0, 7); g.fill(); g.stroke();
 }

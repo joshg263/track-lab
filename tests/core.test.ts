@@ -8,6 +8,8 @@ import { ASSUME, DEPTH_MAX } from '../src/core/runoff.ts';
 import { placeStands } from '../src/core/stands.ts';
 import { surfaceAt } from '../src/core/track.ts';
 import { decodeLayout, encodeLayout } from '../src/core/share.ts';
+import { PIT, inLane } from '../src/core/pits.ts';
+import { APEX, EXIT } from '../src/core/kerbs.ts';
 import { Car, autopilot } from '../src/core/car.ts';
 
 const dir = new URL('../data/sites/nishiwaki_basin/', import.meta.url);
@@ -141,4 +143,49 @@ test('grandstands sit clear of the barriers and see more on the folded lap', () 
   console.log('corners per seat', mean);
   assert.ok(mean[1] > mean[0] * 1.5);
   assert.deepEqual(placeStands(folded, ground, inside, 0), []);
+});
+
+test('racing line uses the road, and every kerb is where the line meets the edge', () => {
+  for (const t of [ring, folded]) {
+    const wide = t.half - 1, used = t.corners.filter((c) => {
+      const i = Math.round(c.s / t.ds), m = Math.round(50 / t.ds); let hi = -99, lo = 99;
+      for (let d = -m; d <= m; d++) { const l = t.line[(i + d + t.n) % t.n]; hi = Math.max(hi, l); lo = Math.min(lo, l); }
+      return Math.max(hi, -lo) > wide - 0.5;
+    });
+    assert.ok(used.length >= t.corners.length * 0.9, `${used.length} of ${t.corners.length} corners reach an edge`);
+    let apex = 0, exit = 0;
+    for (const [k, side] of [[t.kerbL, 1], [t.kerbR, -1]] as const) for (let i = 0; i < t.n; i++) {
+      assert.ok(Math.abs(t.line[i]) <= t.half + 0.1);
+      if (!k[i] || k[i] === k[(i + t.n - 1) % t.n]) continue;
+      let near = -99; for (let d = 0; k[(i + d) % t.n] === k[i]; d++) near = Math.max(near, t.line[(i + d) % t.n] * side);
+      assert.ok(near > t.half - 1.6, `kerb at ${i} is ${(t.half - near).toFixed(1)} m from the line`);
+      if (k[i] === APEX) apex++; if (k[i] === EXIT) exit++;
+    }
+    assert.ok(apex >= t.corners.length * 0.5 && exit >= 4);
+  }
+});
+
+test('pit lane is wide enough, clear of the track, and can be driven end to end', () => {
+  for (const pit of ['left', 'right'] as const) {
+    const t = buildTrack({ ...TERRACES, pit }, ground, false, (x, y) => terrain.inside(x, y, 45)), p = t.pit!;
+    assert.equal(p.side, pit === 'left' ? 1 : -1);
+    assert.equal(p.width[0], PIT.lane); assert.ok(PIT.lane >= 12);
+    const g = placeStands(t, ground, (x, y) => terrain.inside(x, y, 40), 8), main = g.find((q) => q.main)!;
+    assert.ok(main.modules >= 8, 'one long main stand');
+    assert.ok((-(main.x - t.x[0]) * t.ty[0] + (main.y - t.y[0]) * t.tx[0]) * p.side < 0, 'opposite the pits');
+    const car = new Car(t); car.place(t.length + p.from - 20); car.vx = 22;
+    let inside = 0, top = 0, hits = 0;
+    for (let q = 0; q < 240 * 60; q++) {
+      const i = car.i, s = car.s > t.length / 2 ? car.s - t.length : car.s; if (s > p.to) break;
+      const aim = (i + 8) % t.n, goal = (p.width[aim] ? p.centre[aim] : t.half - 2.4) * p.side, x = t.x[aim] - t.ty[aim] * goal, y = t.y[aim] + t.tx[aim] * goal;
+      const e = Math.atan2(y - car.y, x - car.x) - car.heading;
+      car.step({ steer: Math.max(-1, Math.min(1, Math.atan2(Math.sin(e), Math.cos(e)) * 6)), throttle: 0.5, brake: 0 }, 1 / 240);
+      if (car.hit) hits++; if (inLane(p, car.i, car.l)) inside++; if (car.inPit && s > p.boxFrom && s < p.boxTo) top = Math.max(top, car.vx);
+    }
+    console.log('pit', pit, 'seconds in lane', inside / 240, 'top', top * 3.6, 'hits', hits);
+    assert.ok(inside > 240 * 8 && hits === 0); assert.ok(top > 15 && top < PIT.limit + 1);
+  }
+  assert.equal(buildTrack({ ...TERRACES, pit: 'none' }, ground).pit, null);
+  assert.equal(decodeLayout(encodeLayout({ ...TERRACES, pit: 'left' }), terrain)!.pit, 'left');
+  assert.equal(decodeLayout(encodeLayout(TERRACES), terrain)!.pit, undefined);
 });
