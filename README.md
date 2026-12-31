@@ -14,7 +14,7 @@ The app is a browser game-style editor on real elevation data for the Nishiwaki 
 
 - **Shape the lap.** Drag a corner, drag a + to add one, and set each corner's radius, height and banking. The road is fitted to the ground within your slope and digging limits, and the hillside is cut or filled to match.
 - **Drive it.** Cockpit, chase and overhead cameras, with two drag sticks: the left steers, the right accelerates (up) and brakes (down). They work on a touchscreen or a gamepad. On desktop, one mouse drag does both, or use the keyboard. "Drive from here" drops you in just before the corner you are working on. An autopilot will lap for you. The Menu button pauses, with Resume, Edit track and Home.
-- **Feel.** The tyres tell you what they are doing, using the same slip figures as the physics. Scrub builds up to the limit and stutters once you slide, kerbs buzz at stripe speed, and the sticks turn amber then red. Controllers and Android phones also rumble where the browser allows it. iPhone browsers don't.
+- **Feel.** The tyres tell you what they are doing, using the same slip figures as the physics. Scrub builds up to the limit and stutters once you slide, kerbs buzz at stripe speed, and the sticks turn amber then red. Controllers and Android phones also rumble where the browser allows it. iPhone browsers don't, so there is an iPhone app that does (below).
 - **Run-off that sizes itself.** On every edit, simulated cars leave the road all round the lap: some lose grip at racing speed, some arrive carrying extra speed after a brake problem. Each slows on the run-off surface until it stops or reaches the barrier. Barriers move out until the hit is survivable, or as far as there is room. You can choose gravel or asphalt per corner.
 - **Racing line and kerbs.** The line is worked out from lap time and uses the full road. Raised kerbs go where it clips an apex, and dropped kerbs where it runs wide at the exit.
 - **Pits and paddock.** A drivable pit lane, garages, race control and paddock beside the start straight, on either side. The pit limiter holds 80 km/h.
@@ -34,6 +34,16 @@ Appendix O leaves the sizing itself to simulation, so these are our own assumpti
 Kerbs: the FIA's [circuit drawing format](https://www.fia.com/file/2900/download?token=7ZCYPbld) puts them outside the track edge, and pairs a rising type (5 cm at the back) with apexes and a dropped type (5 cm below the track) with corner exits. We found no published rule for where along a corner they start and stop, so length and position follow the racing line.
 
 Pits: Appendix O advises a pit lane at least 12 m wide beside the starting straight, with a pit wall and signalling platform between them. Ramp lengths, garage and paddock sizes, 11 teams and the 80 km/h limit are ours. As with run-off, both documents were read through search extracts.
+
+### iPhone app
+
+The same game in a native shell (`ios/`), with vibration through Apple's Core Haptics. You need a Mac with Xcode, and an iPhone on iOS 16.4 or later.
+
+1. On the Mac, run `npm install`, then `npm run ios`. That builds the game into the app and opens Xcode.
+2. In Xcode, click TrackLab, then Signing & Capabilities, and choose your team. A free Apple ID works for your own phone. If the bundle identifier is taken, change it to something of your own.
+3. Plug in the iPhone, pick it at the top of the window and press Run. The first time, the phone asks you to turn on Developer Mode and to trust the developer in Settings.
+
+With a free Apple ID the app stops opening after 7 days until you press Run again. Run `npm run ios` again after changing the game.
 
 Not built yet: bridges, ghost laps, other sites, and overtaking or flow scoring.
 
