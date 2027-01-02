@@ -73,5 +73,11 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
   nav { max-width: 72vw; gap: 5px; } nav button { padding: 0 9px; font-size: 14px; } #kmh { font-size: 60px; } #gear { font-size: 34px; } #pedals s { height: 48px; } #tip { max-width: 40vw; left: 45%; }
   #warn { top: 56px; } [data-mode=design] #credit { right: 310px; }
 }
+/* Safari's own bars leave about 340px sideways: one row of figures, so the circuit gets the space. */
+@media (max-height: 400px) and (orientation: landscape) {
+  #chartwrap { display: none; } footer { grid-template-columns: minmax(0, 1fr) auto; padding: 5px 10px; } dl { grid-template-columns: none; grid-auto-flow: column; justify-content: space-between; align-items: center; } #go button, #go .primary { min-height: 40px; }
+}
+@media (max-width: 760px) and (max-height: 400px) and (orientation: landscape) { #stats > :nth-child(n+5) { display: none; } }
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) { .corner #layout, .setup #layout, .corner #share, .setup #share { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+#panel .add { float: right; min-height: 34px; padding: 0 10px; font-size: 14px; border-color: var(--rule); margin-left: 8px; }

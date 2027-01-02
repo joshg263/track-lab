@@ -53,6 +53,7 @@ let ratio = Math.min(devicePixelRatio, 1.75);
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xb4c8cf, 0.00023);
 const camera = new THREE.PerspectiveCamera(50, 1, 5, 9000);
+let W = innerWidth, H = innerHeight, framed = false;
 const orbit = new OrbitControls(camera, canvas);
 orbit.enableDamping = true; orbit.maxPolarAngle = 1.45; orbit.minDistance = 60; orbit.maxDistance = 4200;
 const sky = buildSky(); scene.add(sky);
@@ -159,15 +160,17 @@ function standBadge(on: boolean) {
 }
 // Handles keep the same size on every screen. Sprites would otherwise shrink with the height of the window.
 function sizeHandles() {
-  const px = (2 * Math.tan((50 * Math.PI) / 360)) / innerHeight, touch = matchMedia('(pointer: coarse)').matches, n = layout.corners.length;
-  handles.forEach((h, i) => h.scale.setScalar((i >= n ? (touch ? 26 : 23) : short() ? 27 : 31) * px)); standMarks.forEach((s) => s.scale.setScalar((short() ? 21 : 27) * px));
+  const px = (2 * Math.tan((50 * Math.PI) / 360)) / H, touch = matchMedia('(pointer: coarse)').matches, n = layout.corners.length;
+  handles.forEach((h, i) => h.scale.setScalar((i >= n ? (touch ? 26 : 23) : short() ? (H <= 400 ? 23 : 27) : 31) * px)); standMarks.forEach((s) => s.scale.setScalar((short() ? 21 : 27) * px));
 }
-// A + squeezed between two numbers can't be tapped reliably, so it waits until you zoom in.
+// Numbers come first, then grandstands, then +. A + too close to either can't be tapped reliably, so it waits until you zoom in.
 function declutter() {
   const n = layout.corners.length, v = new THREE.Vector3();
-  const at = handles.map((h) => { v.copy(h.position).project(camera); return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; });
-  for (let i = n; i < handles.length; i++) { let near = Infinity; for (let j = 0; j < n; j++) near = Math.min(near, Math.hypot(at[i].x - at[j].x, at[i].y - at[j].y)); handles[i].visible = near > 24 || drag?.corner === i - n; }
-  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); const x = (v.x * 0.5 + 0.5) * innerWidth, y = (0.5 - v.y * 0.5) * innerHeight; s.visible = i === stand || !at.some((a, j) => j < n && Math.hypot(a.x - x, a.y - y) < 20); });
+  const at = (p: THREE.Vector3) => { v.copy(p).project(camera); return { x: (v.x * 0.5 + 0.5) * W, y: (0.5 - v.y * 0.5) * H }; };
+  const gap = (q: { x: number; y: number }, all: { x: number; y: number }[]) => all.reduce((m, a) => Math.min(m, Math.hypot(a.x - q.x, a.y - q.y)), Infinity);
+  const nums = handles.slice(0, n).map((h) => at(h.position)), marks: { x: number; y: number }[] = [];
+  standMarks.forEach((s, i) => { const q = at(s.position); s.visible = i === stand || gap(q, nums) >= 20; if (s.visible) marks.push(q); });
+  for (let i = n; i < handles.length; i++) { const q = at(handles[i].position); handles[i].visible = drag?.corner === i - n || (gap(q, nums) > (H <= 400 ? 21 : 24) && gap(q, marks) > 22); }
 }
 function placeStandMarks() {
   if (standMarks.length !== props.stands.length) { standMarks.forEach((s) => { overlay.remove(s); s.material.dispose(); }); standMarks = props.stands.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, sizeAttenuation: false, fog: false, toneMapped: false })); s.renderOrder = 7; overlay.add(s); return s; }); }
@@ -218,18 +221,18 @@ function pick(e: PointerEvent): Handle | null {
   for (const h of handles) {
     if (!h.visible) continue;
     v.copy(h.position).project(camera); if (v.z > 1) continue;
-    const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY);
+    const d = Math.hypot((v.x * 0.5 + 0.5) * W - e.clientX, (0.5 - v.y * 0.5) * H - e.clientY);
     if (d < bd) { bd = d; bestH = h; }
   }
   return bestH;
 }
 function pickMark(e: PointerEvent) {
   const v = new THREE.Vector3(); let b = -1, bd = e.pointerType === 'touch' ? 26 : 17;
-  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); if (!s.visible || v.z > 1) return; const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - e.clientX, (0.5 - v.y * 0.5) * innerHeight - e.clientY); if (d < bd) { bd = d; b = i; } });
+  standMarks.forEach((s, i) => { v.copy(s.position).project(camera); if (!s.visible || v.z > 1) return; const d = Math.hypot((v.x * 0.5 + 0.5) * W - e.clientX, (0.5 - v.y * 0.5) * H - e.clientY); if (d < bd) { bd = d; b = i; } });
   return b;
 }
 function onPlane(e: PointerEvent, h: number) {
-  ndc.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); ray.setFromCamera(ndc, camera);
+  ndc.set((e.clientX / W) * 2 - 1, 1 - (e.clientY / H) * 2); ray.setFromCamera(ndc, camera);
   const o = ray.ray.origin, d = ray.ray.direction; if (d.y > -0.02) return null;
   const u = (h - o.y) / d.y; return { x: o.x + d.x * u, y: -(o.z + d.z * u) };
 }
@@ -272,6 +275,11 @@ canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercanc
 
 function pickStand(i: number) { stand = i; selected = -1; drawRibbon(track); placeHandles(track); buildPanel(); drawChart(); }
 function select(i: number, quiet = false) { selected = i; if (stand >= 0) { stand = -1; drawRibbon(track); } if (!quiet) placeHandles(track); buildPanel(); drawChart(); }
+// Adds a corner halfway to the next one, for places too tight to grab a +.
+function addAfter() {
+  const b = copy(layout), h = handles[layout.corners.length + selected].position, at = selected + 1;
+  layout.corners.splice(at, 0, { x: h.x, y: -h.z, r: 70, bank: 0, dz: 0 }); selected = at; commit(b);
+}
 function removeSelected() {
   if (selected < 0 || layout.corners.length <= 4) return;
   const b = copy(layout); layout.corners.splice(selected, 1); selected = -1; commit(b);
@@ -310,9 +318,10 @@ function buildPanel() {
     slider(p, 'Raise or lower', c.dz, -25, 25, 1, (v) => `${v > 0 ? '+' : ''}${v} m`, (v) => (c.dz = v));
     slider(p, 'Banking', c.bank, 0, 14, 1, (v) => `${v}°`, (v) => (c.bank = v));
     const l = document.createElement('label'), s = document.createElement('select'); l.append('Run-off surface', s); l.className = 'pick';
-    const auto = track.runoff!.corners.find((q) => q.index === selected)!.surface;
+    const auto = track.runoff!.corners.find((q) => q.index === selected)?.surface ?? 'gravel';
     s.add(new Option(c.surf ? 'Automatic' : `Automatic (${auto})`, '')); s.add(new Option('Gravel', 'gravel')); s.add(new Option('Asphalt', 'asphalt')); s.value = c.surf ?? '';
     s.onchange = () => { const b = copy(layout); if (s.value) c.surf = s.value as 'gravel' | 'asphalt'; else delete c.surf; commit(b); }; p.append(l);
+    h.before(button(p, 'Add corner after', addAfter, 'add'));
     button(row, 'Drive from here', () => { const s = track.vertexS[selected]; enterDrive(false, mod(s - 260, track.length)); }, 'primary');
     button(row, 'Delete', removeSelected).disabled = layout.corners.length <= 4;
     button(row, 'Done', () => select(-1));
@@ -371,10 +380,10 @@ function drawChart() {
 $('chart').addEventListener('click', (e) => {
   const r = $('chart').getBoundingClientRect(), s = ((e.clientX - r.left) / r.width) * track.length;
   let bi = 0, bd = Infinity; track.corners.forEach((c) => { const d = Math.abs(c.s - s); if (d < bd) { bd = d; bi = c.index; } });
-  select(bi); const i = Math.round(track.vertexS[bi] / track.ds) % track.n; fly = new THREE.Vector3(track.x[i], track.z[i], -track.y[i]);
+  select(bi); const i = Math.round(track.vertexS[bi] / track.ds) % track.n; framed = false; fly = new THREE.Vector3(track.x[i], track.z[i], -track.y[i]);
 });
 let fly: THREE.Vector3 | null = null;
-orbit.addEventListener('start', () => (fly = null));
+orbit.addEventListener('start', () => { fly = null; framed = false; });
 
 // ---------- driving ----------
 const keys = new Set<string>();
@@ -604,7 +613,7 @@ type Drag = { id: number; x: number; y: number; range: number };
 const held: Partial<Record<'steer' | 'pedal' | 'both', Drag>> = {};
 const zone = $('sticks'), pads = { steer: $('stickL'), pedal: $('stickR'), both: $('stickM') };
 function moveStick(k: keyof typeof pads, e: PointerEvent) {
-  const h = held[k]!, x = k === 'pedal' ? 0 : reach(h.x, e.clientX, innerWidth, h.range), y = k === 'steer' ? 0 : -reach(h.y, e.clientY, innerHeight, h.range);
+  const h = held[k]!, x = k === 'pedal' ? 0 : reach(h.x, e.clientX, W, h.range), y = k === 'steer' ? 0 : -reach(h.y, e.clientY, H, h.range);
   if (k !== 'pedal') stick.steer = -axis(x, 0.07, 1.4);
   if (k !== 'steer') stick.pedal = axis(y, 0.1);
   pads[k].style.setProperty('--dx', String(x)); pads[k].style.setProperty('--dy', String(-y));
@@ -616,7 +625,7 @@ function freeStick(k: keyof typeof pads) {
 function freeSticks() { for (const k of ['steer', 'pedal', 'both'] as const) freeStick(k); }
 zone.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button) return;
-  e.preventDefault(); const mouse = e.pointerType === 'mouse', k = mouse ? 'both' : e.clientX < innerWidth / 2 ? 'steer' : 'pedal';
+  e.preventDefault(); const mouse = e.pointerType === 'mouse', k = mouse ? 'both' : e.clientX < W / 2 ? 'steer' : 'pedal';
   if (held[k]) return;
   if (!mouse) document.body.classList.add('thumbs');
   held[k] = { id: e.pointerId, x: e.clientX, y: e.clientY, range: mouse ? RANGE.mouse : RANGE.touch };
@@ -627,32 +636,41 @@ zone.addEventListener('pointermove', (e) => { const k = holding(e); if (k) moveS
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) zone.addEventListener(n, (e) => { const k = holding(e); if (k) freeStick(k); });
 zone.addEventListener('contextmenu', (e) => e.preventDefault());
 if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('thumbs');
-let wide = innerWidth > innerHeight;
-function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); viewShift(); if (track) { sizeHandles(); drawChart(); const turned = wide !== innerWidth > innerHeight; wide = innerWidth > innerHeight; if (mode === 'home' || (mode === 'design' && turned)) overview(); } }
-addEventListener('resize', resize);
-const short = () => innerHeight <= 520 && innerWidth > innerHeight, narrow = () => innerWidth <= 760 && !short();
+let wide = W > H;
+// The size the page really gives the canvas. Safari's toolbar and tab bar can leave innerHeight out of step with it,
+// which would squash the picture and put every touch slightly off.
+function resize() {
+  W = canvas.clientWidth || innerWidth; H = canvas.clientHeight || innerHeight;
+  renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); viewShift();
+  if (!track) return;
+  sizeHandles(); drawChart(); const turned = wide !== W > H; wide = W > H;
+  // Refit after turning the phone, and after any later change while the view is still the one we framed.
+  if (mode === 'home' || (mode === 'design' && !drag && (turned || framed))) overview();
+}
+addEventListener('resize', resize); new ResizeObserver(() => { if (canvas.clientWidth !== W || canvas.clientHeight !== H) resize(); }).observe(canvas);
+const short = () => H <= 520 && W > H, narrow = () => W <= 760 && !short();
 function safeArea() {
-  if (mode === 'home') { const c = $('card').getBoundingClientRect(); return narrow() && innerHeight > innerWidth ? { l: 24, r: innerWidth - 24, t: 30, b: c.top - 24 } : { l: c.right + 40, r: innerWidth - 40, t: 40, b: innerHeight - 50 }; }
+  if (mode === 'home') { const c = $('card').getBoundingClientRect(); return narrow() && H > W ? { l: 24, r: W - 24, t: 30, b: c.top - 24 } : { l: c.right + 40, r: W - 40, t: 40, b: H - 50 }; }
   const foot = document.querySelector('footer')!.getBoundingClientRect(), panel = $('panel').getBoundingClientRect();
-  if (short()) return { l: 34, r: innerWidth - 330, t: 70, b: foot.top - 26 };
-  return { l: 34, r: innerWidth - (narrow() ? 34 : 312), t: narrow() ? 108 : 84, b: (narrow() && panel.height ? Math.min(panel.top, foot.top) : foot.top) - 30 };
+  if (short()) return { l: 34, r: W - 330, t: H <= 400 ? 62 : 70, b: foot.top - (H <= 400 ? 16 : 26) };
+  return { l: 34, r: W - (narrow() ? 34 : 312), t: narrow() ? 108 : 84, b: (narrow() && panel.height ? Math.min(panel.top, foot.top) : foot.top) - 30 };
 }
 // Centre the view on the space the panels leave free.
 function viewShift() {
   if (mode === 'drive') { camera.clearViewOffset(); return; }
-  const a = safeArea(); camera.setViewOffset(innerWidth, innerHeight, innerWidth / 2 - (a.l + a.r) / 2, innerHeight / 2 - (a.t + a.b) / 2, innerWidth, innerHeight);
+  const a = safeArea(); camera.setViewOffset(W, H, W / 2 - (a.l + a.r) / 2, H / 2 - (a.t + a.b) / 2, W, H);
 }
 function overview() {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < track.n; i++) { x0 = Math.min(x0, track.x[i]); x1 = Math.max(x1, track.x[i]); y0 = Math.min(y0, track.y[i]); y1 = Math.max(y1, track.y[i]); }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, v = new THREE.Vector3();
-  const safe = safeArea(); viewShift(); orbit.target.set(cx, 95, -cy); fly = null;
+  const safe = safeArea(); viewShift(); orbit.target.set(cx, 95, -cy); fly = null; framed = true;
   // Step back until the whole lap sits clear of the panels. A phone held sideways may look from the east
   // instead of the south, if that lays a tall circuit along the screen and shows it larger.
   const from = [[-0.1, 1.35, 0.85], [0.85, 1.35, 0.1]].slice(0, short() ? 2 : 1).map((q) => new THREE.Vector3(...q).normalize());
   search: for (let d = 500; d < 4100; d *= 1.04) for (const dir of from) {
     camera.position.copy(orbit.target).addScaledVector(dir, d); camera.lookAt(orbit.target); camera.updateMatrixWorld();
     let ok = true;
-    for (let i = 0; ok && i < track.n; i += 12) { v.set(track.x[i], track.z[i], -track.y[i]).project(camera); const px = (v.x * 0.5 + 0.5) * innerWidth, py = (0.5 - v.y * 0.5) * innerHeight; ok = px > safe.l && px < safe.r && py > safe.t && py < safe.b; }
+    for (let i = 0; ok && i < track.n; i += 12) { v.set(track.x[i], track.z[i], -track.y[i]).project(camera); const px = (v.x * 0.5 + 0.5) * W, py = (0.5 - v.y * 0.5) * H; ok = px > safe.l && px < safe.r && py > safe.t && py < safe.b; }
     if (ok) break search;
   }
   orbit.update();
@@ -692,4 +710,4 @@ async function init() {
   resize(); rebuild(); goHome(); requestAnimationFrame(frame);
 }
 init().catch((e) => { console.error(e); $('loading').innerHTML = '<p>The terrain didn’t load. Check your connection and refresh.</p>'; });
-if (import.meta.env.DEV) Object.assign(window, { lab: { get stands() { return props.stands; }, stand: (i: number) => { pickStand(i); }, watch: () => standView(), view: (v: number) => { view = v; }, get camera() { return camera; }, get model() { return model; }, get car() { return car; }, get track() { return track; }, get renderer() { return renderer; }, frame: (dt: number) => drive(dt), place: (s: number) => { car.place(s); lastS = car.s; }, handles: () => handles.map((h) => { const v = h.position.clone().project(camera); return { add: h.userData.add, x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight }; }) } });
+if (import.meta.env.DEV) Object.assign(window, { lab: { get stands() { return props.stands; }, stand: (i: number) => { pickStand(i); }, watch: () => standView(), view: (v: number) => { view = v; }, get camera() { return camera; }, get model() { return model; }, get car() { return car; }, get track() { return track; }, get renderer() { return renderer; }, frame: (dt: number) => drive(dt), place: (s: number) => { car.place(s); lastS = car.s; }, handles: () => handles.map((h) => { const v = h.position.clone().project(camera); return { add: h.userData.add, x: (v.x * 0.5 + 0.5) * W, y: (0.5 - v.y * 0.5) * H }; }) } });
