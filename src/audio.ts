@@ -45,8 +45,9 @@ this.wind = noise('bandpass', 620, 0.5); this.rumble = noise('lowpass', 110, 1);
 update(rpm: number, throttle: number, f: Feel) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, hz = (rpm / 60) * (this.kart ? 1 : 1.5), up = (v: number) => Math.max(0, Math.min(1, v)); // V6 half-order fundamental
-    [hz, hz * 2.01, hz * 3, hz * 0.5].forEach((q, i) => this.osc[i].frequency.setTargetAtTime(q, t, 0.015));
-    this.tone.frequency.setTargetAtTime(500 + rpm * 0.12 + throttle * 2600, t, 0.04);
+    // A kart's single cylinder fires too low for a phone speaker, so its note is carried by the exhaust's overtones.
+    (this.kart ? [hz * 2, hz * 4.02, hz * 6, hz] : [hz, hz * 2.01, hz * 3, hz * 0.5]).forEach((q, i) => this.osc[i].frequency.setTargetAtTime(q, t, 0.015));
+    this.tone.frequency.setTargetAtTime((this.kart ? 1100 + rpm * 0.25 : 500 + rpm * 0.12) + throttle * 2600, t, 0.04);
     // The engine gives way as the tyres start talking.
     const slip = Math.max(f.front, f.rear), said = talk(slip);
     this.engine.gain.setTargetAtTime((0.13 + throttle * 0.19) * (1 - 0.45 * said), t, 0.04);

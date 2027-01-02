@@ -272,8 +272,8 @@ test('kart rules catch a track that breaks them', () => {
   assert.ok(failed(checks(stretch(12))).includes('Longest straight'));
   assert.ok(!failed(checks(stretch(12), 'fia1')).includes('Longest straight'), 'Grade 1 allows a longer one');
   assert.ok(failed(checks((l) => { for (const c of l.corners) c.bank = 8; })).includes('Banking'));
-  // Push turn 3's leg down onto the one below it.
-  assert.ok(failed(checks((l) => { l.corners[2].y -= 24; l.corners[2].x += 6; })).includes('Between stretches of track'));
+  // Push the leg into turn 3 down onto the one below it.
+  assert.ok(failed(checks((l) => { l.corners[1].y -= 26; l.corners[2].y -= 26; l.corners[2].x += 6; })).includes('Between stretches of track'));
   // A long straight into a tight turn, with another stretch of track 13 m behind it: no room for enough run-off.
   const boxedIn = checks((l) => { l.width = 5; l.corners = [[-940, -100], [-640, -100], [-640, -200], [-627, -200], [-627, -40], [-940, -40]].map(([x, y]) => ({ x, y, r: 6, bank: 0, dz: 0 })); });
   assert.ok(failed(boxedIn).includes('Run-off'));

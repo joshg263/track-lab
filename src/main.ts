@@ -521,7 +521,7 @@ function standCamera(dt: number) {
     let b = -1, bd = Infinity; all.forEach((g, i) => { const d = far(g) + (bin(g) ? 0 : 600); if (d < bd) { bd = d; b = i; } });
     if (b !== seat) { seat = b; seatHold = 2.5; gaze.copy(model.root.position); }
   }
-  const g = all[seat], back = depthOf(g.main) * 0.55, up = seatHeight(g.main) + (g.main ? 4.6 : 2); camera.up.set(0, 1, 0);
+  const g = all[seat], back = depthOf(g) * (g.small ? 0.95 : 0.55), up = seatHeight(g) + (g.main ? 4.6 : g.small ? 2.9 : 2); camera.up.set(0, 1, 0);
   camera.position.set(g.x - Math.cos(g.face) * back, g.h + up, -(g.y - Math.sin(g.face) * back));
   gaze.lerp(model.root.position, 1 - Math.exp(-14 * dt)); camera.lookAt(gaze);
   camera.fov += (clamp(1500 / Math.max(20, camera.position.distanceTo(gaze)), 9, 52) - camera.fov) * (1 - Math.exp(-5 * dt)); camera.updateProjectionMatrix();

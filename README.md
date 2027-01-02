@@ -40,7 +40,7 @@ Pits: Appendix O advises a pit lane at least 12 m wide beside the starting strai
 
 Pick the rules to check against: FIA Karting Grade 1, 2 or 3 (3 to start with), or the Japanese JAF categories. Each check in the panel shows its limit and is marked as a regulation, with a link, or as our assumption. The limits are in `src/core/rules.ts`. This is a design aid, not a homologation check, and it does not cover everything those rules ask for.
 
-Ours, not regulation: the kart itself (240 kg with driver, 6.1 kW, 75 km/h flat out, rear brakes only, in `src/core/vehicle.ts`), and the run-off figures in `src/core/runoff.ts`: a target of 25 km/h into a barrier, half the braking lost in the brake-problem case, and grip and gravel figures. The lap estimate has not been compared with a real kart. There are no kart pits or paddock yet.
+Ours, not regulation: the kart itself (240 kg with driver, 6.1 kW, 75 km/h flat out, rear brakes only, in `src/core/vehicle.ts`), and the run-off figures in `src/core/runoff.ts`: a target of 25 km/h into a barrier, half the braking lost in the brake-problem case, and grip and gravel figures. The lap estimate has not been compared with a real kart. The tyre walls, plastic barriers, bleachers and club paddock beside the start straight are scenery in typical kart-track sizes; there is no kart pit lane to drive.
 
 ### iPhone app
 
@@ -52,7 +52,7 @@ The same game in a native shell (`ios/`), with vibration through Apple's Core Ha
 
 With a free Apple ID the app stops opening after 7 days until you press Run again. Run `npm run ios` again after changing the game.
 
-Not built yet: bridges, ghost laps, other sites, other venue types, kart pits, and overtaking or flow scoring.
+Not built yet: bridges, ghost laps, other sites, other venue types, a kart pit lane, and overtaking or flow scoring.
 
 ```bash
 npm install

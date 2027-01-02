@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sectionHeight, type Track } from '../core/track.ts';
 import { runoffFigures } from '../core/runoff.ts';
-import { MAIN_ROWS, MODULE, RISE, ROWS, RUN, placeStands, type Stand } from '../core/stands.ts';
+import { MODULE, RISE, RUN, placeStands, rowsOf, type Stand } from '../core/stands.ts';
 import { PIT, signed } from '../core/pits.ts';
 import type { Terrain } from '../core/terrain.ts';
 import { Carver, type GroundSample } from './ground.ts';
+import { blockShape, buildPaddock, findPaddock, tyreShape, type Paddock } from './kartVenue.ts';
 
 const mod = (i: number, n: number) => ((i % n) + n) % n;
 const rnd = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -47,20 +48,24 @@ const fence = new THREE.ShaderMaterial({
 export class Props {
   group = new THREE.Group();
   stands: Stand[] = [];
+  paddock: Paddock | null = null;
   private terrain: Terrain;
   private open: (x: number, y: number) => number;
   constructor(terrain: Terrain, open: (x: number, y: number) => number) { this.terrain = terrain; this.open = open; }
 
   clear() {
-    this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !shapes.includes(m.geometry as never) && !standParts.includes(m.geometry)) m.geometry.dispose(); if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); });
+    this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !shapes.includes(m.geometry as never) && !standParts.includes(m.geometry) && m.geometry !== tyreShape && m.geometry !== blockShape) m.geometry.dispose(); if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); });
     this.group.clear();
   }
 
   update(t: Track, carver: Carver, count: number) {
     this.clear();
     this.stands = placeStands(t, carver.coarse(), (x, y) => this.terrain.inside(x, y, 40), count);
+    const kart = t.spec.kind === 'kart';
+    this.paddock = kart ? findPaddock(t, carver, (x, y) => this.terrain.inside(x, y, 40), this.stands) : null;
     this.trees(t, carver);
-    this.barriers(t);
+    if (kart) this.kartBarriers(t); else this.barriers(t);
+    if (this.paddock) this.group.add(buildPaddock(this.paddock, carver));
     this.boards(t);
     this.startGantry(t);
     this.buildStands();
@@ -82,7 +87,7 @@ export class Props {
   }
 
   private trees(t: Track, carver: Carver) {
-    const blocks = this.clearings(t);
+    const blocks = this.clearings(t), pad = this.paddock, kart = t.spec.kind === 'kart';
     const T = this.terrain, step = 12, cell = 240;
     const bins = new Map<string, { m: THREE.Matrix4[]; c: THREE.Color[] }>();
     const s: GroundSample = { h: 0, corridor: 0, earth: 0, dist: 0 };
@@ -96,7 +101,8 @@ export class Props {
       const h0 = T.sample(x, y), slope = Math.hypot(T.sample(x + 8, y) - h0, T.sample(x, y + 8) - h0) / 8;
       const wood = Math.min(1, slope * 3.2) * 0.8 + (1 - this.open(x, y)) * 0.45;
       const close = carver.reaches(x, y, 60);
-      if (r > wood * (close ? 1 : 0.55) + 0.006) continue;
+      if (r > wood * (close ? 1 : 0.55) + 0.006 + (kart && close ? 0.05 : 0)) continue; // planting round a kart track
+      if (pad && Math.hypot(x - pad.x, y - pad.y) < pad.w / 2 + 6) continue;
       carver.sample(x, y, s);
       if (s.corridor > 0.02 || s.earth > 0.35) continue;
       if (blocks(x, y, s.h + 12)) continue;
@@ -145,6 +151,33 @@ export class Props {
     this.group.add(new THREE.Mesh(f, fence));
   }
 
+  // Karts run between low plastic blocks, with banded tyre stacks round the outside of every corner.
+  private kartBarriers(t: Track) {
+    const tyres: THREE.Matrix4[] = [], bands: THREE.Color[] = [], blocks: THREE.Matrix4[] = [], paints: THREE.Color[] = [];
+    const red = new THREE.Color(0xc4281c), white = new THREE.Color(0xe9e7de), black = new THREE.Color(0x25282a), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    for (const side of [1, -1]) {
+      const bar = side > 0 ? t.barL : t.barR, soft = new Uint8Array(t.n);
+      for (const c of t.corners) if (c.left === side < 0) for (let m = -8; m <= 18; m += t.ds) soft[mod(Math.round((c.s + m) / t.ds), t.n)] = 1;
+      const at = (i: number, l: number) => [t.x[i] - t.ty[i] * l * side, sectionHeight(t, i, l * side), -(t.y[i] + t.tx[i] * l * side)];
+      let gone = 0, k = 0;
+      for (let i = 0; i < t.n; i++) {
+        const a = at(i, bar[i]), b = at((i + 1) % t.n, bar[(i + 1) % t.n]), len = Math.hypot(b[0] - a[0], b[2] - a[2]), step = soft[i] ? 0.62 : 1.5; if (len < 0.01) continue;
+        const q = new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(a[2] - b[2], b[0] - a[0]));
+        for (; gone < len; gone += step, k++) {
+          const f = gone / len, back = soft[i] ? 0.3 : 0.2, p = new THREE.Vector3(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f);
+          const nx = -t.ty[i] * side, ny = t.tx[i] * side; p.x += nx * back; p.z -= ny * back;
+          if (soft[i]) { tyres.push(new THREE.Matrix4().compose(p, q, one)); bands.push((k >> 2) % 3 === 0 ? red : (k >> 2) % 3 === 1 ? white : black); }
+          else { blocks.push(new THREE.Matrix4().compose(p, q, one)); paints.push(k % 2 ? red : white); }
+        }
+        gone -= len;
+      }
+    }
+    for (const [shape, m, c] of [[tyreShape, tyres, bands], [blockShape, blocks, paints]] as const) {
+      const mesh = new THREE.InstancedMesh(shape, matte, m.length); m.forEach((v, i) => { mesh.setMatrixAt(i, v); mesh.setColorAt(i, c[i]); });
+      mesh.castShadow = mesh.receiveShadow = true; mesh.computeBoundingSphere(); this.group.add(mesh);
+    }
+  }
+
   private at(t: Track, i: number, l: number) {
     i = mod(i, t.n);
     const o = new THREE.Object3D();
@@ -174,22 +207,22 @@ export class Props {
   }
 
   private startGantry(t: Track) {
-    const o = this.at(t, 0, 0), parts: THREE.BufferGeometry[] = [], w = t.half + 2.3;
+    const kart = t.spec.kind === 'kart', size = kart ? 0.5 : 1, o = this.at(t, 0, 0), parts: THREE.BufferGeometry[] = [], w = (kart ? Math.max(t.barL[0], t.barR[0]) + 0.9 : t.half + 2.3) / size;
     for (const x of [-w, w]) parts.push(paint(new THREE.BoxGeometry(0.5, 8.5, 0.5).translate(x, 3.6, 0), 0x2b3033));
     parts.push(paint(new THREE.BoxGeometry(w * 2 + 0.5, 1.5, 0.6).translate(0, 7.4, 0), 0x1d2426));
     for (let k = -2; k <= 2; k++) parts.push(paint(new THREE.BoxGeometry(0.75, 1, 0.12).translate(k * 1.25, 6.1, 0.3), 0x0d0f10), paint(new THREE.CircleGeometry(0.27, 16).translate(k * 1.25, 6.1, 0.4), 0xe0301e));
-    const mesh = new THREE.Mesh(mergeGeometries(parts)!, matte); mesh.castShadow = true;
+    const mesh = new THREE.Mesh(mergeGeometries(parts)!, matte); mesh.castShadow = true; mesh.scale.setScalar(size);
     o.add(mesh); this.group.add(o);
   }
 
   private buildStands() {
     for (const s of this.stands) {
       const g = new THREE.Group(); g.position.set(s.x, s.h, -s.y); g.rotation.y = s.face - Math.PI / 2; // local +z runs back from the track
-      const seats = new THREE.InstancedMesh(standParts[s.main ? 0 : 1], matte, s.modules), at = new THREE.Matrix4();
+      const seats = new THREE.InstancedMesh(standParts[s.main ? 0 : s.small ? 4 : 1], matte, s.modules), at = new THREE.Matrix4();
       for (let k = 0; k < s.modules; k++) seats.setMatrixAt(k, at.makeTranslation((k - (s.modules - 1) / 2) * MODULE, 0, 0));
       seats.castShadow = seats.receiveShadow = true; g.add(seats);
-      const ends = new THREE.Mesh(standParts[s.main ? 2 : 3], matte); ends.castShadow = true; ends.position.x = s.width / 2; g.add(ends);
-      const other = new THREE.Mesh(standParts[s.main ? 2 : 3], matte); other.position.x = -s.width / 2; g.add(other);
+      const ends = new THREE.Mesh(standParts[s.main ? 2 : s.small ? 5 : 3], matte); ends.castShadow = true; ends.position.x = s.width / 2; g.add(ends);
+      const other = new THREE.Mesh(standParts[s.main ? 2 : s.small ? 5 : 3], matte); other.position.x = -s.width / 2; g.add(other);
       this.group.add(g);
     }
   }
@@ -266,14 +299,19 @@ function people(rows: number, y: (r: number) => number, z: (r: number) => number
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
 }
-function standShape(main: boolean) {
-  const rows = main ? MAIN_ROWS : ROWS, split = main ? 16 : rows, W = MODULE, parts: THREE.BufferGeometry[] = [];
+function standShape(main: boolean, small = false) {
+  const rows = rowsOf({ main, small }), low = small ? 0.5 : 1.8, split = main ? 16 : rows, W = MODULE, parts: THREE.BufferGeometry[] = [];
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number) => parts.push(paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex));
   // The upper tier starts above a concourse, so its front row sees over the lower one.
-  const y = (r: number) => 1.8 + r * RISE + (r >= split ? 3.4 : 0), z = (r: number) => r * RUN;
+  const y = (r: number) => low + r * RISE + (r >= split ? 3.4 : 0), z = (r: number) => r * RUN;
   for (let r = 0; r < rows; r++) { box(W, 0.6, RUN, 0, y(r) - 0.3, z(r) + RUN / 2, 0xa9ada8); box(W - 1.2, 0.09, 0.4, 0, y(r) + 0.4, z(r) + 0.3, 0x34607f); }
   parts.push(people(rows, y, z, main ? 50 : 0));
   const back = rows * RUN, top = y(rows - 1);
+  if (small) { // open frame: posts and a back rail
+    box(W, 3, 0.1, 0, -1, -0.05, 0x8f9493); box(W, 0.08, 0.08, 0, top + 1.1, back, 0xd7d9d5); box(W, 0.5, 0.06, 0, top + 0.6, back, 0xc4281c);
+    for (let k = -5; k <= 5; k++) box(0.09, top + 4, 0.09, k * 2.15, top / 2 - 0.9, back, 0x87929a);
+    return mergeGeometries(parts)!;
+  }
   box(W, 13.8, 0.3, 0, -5.1, -0.2, 0x8f9493); box(W, top + 14, 0.3, 0, (top + 14) / 2 - 13, back + 0.1, 0x5b656b);
   if (main) {
     box(W, 3.2, 0.3, 0, y(split - 1) + 2, z(split) - 0.1, 0x22343d); box(W, 0.9, 0.12, 0, y(split) + 0.3, z(split) - 0.3, 0xf0ede2);
@@ -284,9 +322,9 @@ function standShape(main: boolean) {
   return mergeGeometries(parts)!;
 }
 // Side walls that close off each end.
-function standEnd(main: boolean) {
-  const rows = main ? MAIN_ROWS : ROWS, back = rows * RUN, top = 1.8 + rows * RISE + (main ? 3.4 : 0), s = new THREE.Shape();
-  s.moveTo(0, -12); s.lineTo(back, -12); s.lineTo(back, top); s.lineTo(0, 2); s.closePath();
+function standEnd(main: boolean, small = false) {
+  const rows = rowsOf({ main, small }), back = rows * RUN, low = small ? 0.5 : 1.8, skirt = small ? -2.5 : -12, top = low + rows * RISE + (main ? 3.4 : 0), s = new THREE.Shape();
+  s.moveTo(0, skirt); s.lineTo(back, skirt); s.lineTo(back, top); s.lineTo(0, low + 0.2); s.closePath();
   return paint(new THREE.ExtrudeGeometry(s, { depth: 0.3, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(0.15, 0, 0), 0x6d767a);
 }
-const standParts = [standShape(true), standShape(false), standEnd(true), standEnd(false)];
+const standParts = [standShape(true), standShape(false), standEnd(true), standEnd(false), standShape(false, true), standEnd(false, true)];
