@@ -1,16 +1,16 @@
 import { solveLap, type PathForLap } from './laptime.ts';
 import { smooth } from './smooth.ts';
+import type { Vehicle } from './vehicle.ts';
 
 // Racing line by lap time. Each round asks the lap solver how much time a little less bend would save at
 // every metre, bends the line accordingly inside the usable width, and keeps the fastest result. That is
 // what makes it brake late, apex late before a straight, and run out to the kerb.
 const mod = (i: number, n: number) => ((i % n) + n) % n;
 const RHO = 0.0002; // solver stiffness
-const CAR_HALF = 1;                 // half the car's width, m
 const GRIP_USE = 0.92;              // a driver leaves a little in hand
 export const KERB_USE = 0.45;       // how far the wheels run onto a kerb at apex and exit
 
-export interface LineInput { n: number; ds: number; half: number; x: Float64Array; y: Float64Array; tx: Float64Array; ty: Float64Array; k: Float64Array; kv: Float64Array; grade: Float64Array; camber: Float64Array }
+export interface LineInput { spec: Vehicle; n: number; ds: number; half: number; x: Float64Array; y: Float64Array; tx: Float64Array; ty: Float64Array; k: Float64Array; kv: Float64Array; grade: Float64Array; camber: Float64Array }
 
 export function curvature(x: Float64Array, y: Float64Array, span: number) {
   const n = x.length, k = new Float64Array(n);
@@ -26,7 +26,7 @@ export function measure(t: LineInput, line: Float64Array) {
   for (let i = 0; i < n; i++) { lx[i] = t.x[i] - t.ty[i] * line[i]; ly[i] = t.y[i] + t.tx[i] * line[i]; }
   const lineK = smooth(curvature(lx, ly, 3), 1.5), ds = new Float64Array(n);
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; ds[i] = Math.hypot(lx[j] - lx[i], ly[j] - ly[i]); }
-  return { lineK, ...solveLap({ ds, k: lineK, kv: t.kv, grade: t.grade, camber: t.camber } as PathForLap, GRIP_USE), ds };
+  return { lineK, ...solveLap({ ds, k: lineK, kv: t.kv, grade: t.grade, camber: t.camber } as PathForLap, t.spec, GRIP_USE), ds };
 }
 
 // Bends matter where they set the speed, and more so when a long stretch depends on that speed.
@@ -67,7 +67,7 @@ class Loop {
 }
 
 export function racingLine(t: LineInput, rounds = 8) {
-  const { n, ds, half } = t, sys = new Loop(n), wall = half - CAR_HALF;
+  const { n, ds, half } = t, sys = new Loop(n), wall = half - t.spec.halfWidth;
   let lo = new Float64Array(n).fill(-wall), hi = new Float64Array(n).fill(wall);
   const x = new Float64Array(n), z = new Float64Array(n), u = new Float64Array(n), b = new Float64Array(n), rhs = new Float64Array(n);
   // Smoothest path for the given weights: curvature is linear in the offsets about the current line.
@@ -97,7 +97,7 @@ export function racingLine(t: LineInput, rounds = 8) {
   const bend = smooth(m.lineK, 3), a = new Float64Array(n).fill(-wall), c = new Float64Array(n).fill(wall);
   for (let i = 0; i < n; i++) if (Math.abs(bend[i]) > 1 / 500) {
     const s = Math.sign(bend[i]); if (s > 0) c[i] = wall + KERB_USE; else a[i] = -wall - KERB_USE;
-    if (m.v[(i + 6) % n] >= m.v[i] - 0.05) for (let d = 0; d < 40 / ds; d++) { const j = (i + d) % n; if (s > 0) a[j] = -wall - KERB_USE; else c[j] = wall + KERB_USE; }
+    if (m.v[(i + 6) % n] >= m.v[i] - 0.05) for (let d = 0; d < (40 * t.spec.scale) / ds; d++) { const j = (i + d) % n; if (s > 0) a[j] = -wall - KERB_USE; else c[j] = wall + KERB_USE; }
   }
   lo = smooth(a, 3) as Float64Array<ArrayBuffer>; hi = smooth(c, 3) as Float64Array<ArrayBuffer>;
   line = relax(line, even, 80); m = measure(t, line);

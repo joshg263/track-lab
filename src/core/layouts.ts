@@ -28,3 +28,14 @@ export interface OldLayout { name: string; track_width_m?: number; control_point
 export function fromControlPoints(name: string, old: OldLayout): Layout {
   return { name, width: old.track_width_m ?? 14, dig: 26, grade: 14, stands: 7, corners: old.control_points.map((p) => c(p.x, p.y, 90)) };
 }
+
+// Kart-sized, on the flat farmland in the west of the basin. Passes every rule set the editor offers.
+export const KART_TRACK: Layout = {
+  name: 'Kart track', kind: 'kart', rules: 'fia3', width: 8, dig: 4, grade: 4, stands: 1,
+  corners: [
+    c(-830, -80, 14), c(-830, -124, 10), c(-756, -114, 9), c(-740, -146, 9), c(-814, -156, 12),
+    c(-830, -202, 14), c(-818, -240, 16), c(-740, -244, 16), c(-716, -194, 10), c(-682, -194, 10),
+    c(-666, -242, 15), c(-558, -248, 18), c(-530, -206, 14), c(-592, -178, 8), c(-530, -144, 10),
+    c(-540, -94, 16), c(-618, -126, 14), c(-660, -80, 14),
+  ],
+};

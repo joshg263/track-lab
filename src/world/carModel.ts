@@ -5,6 +5,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 // Everything is generated: lofted bodywork, aerofoil sections, turned wheels.
 export interface CarModel {
   root: THREE.Group; wheel: THREE.Object3D; body: THREE.Group;
+  radius: number; ratio: number; // wheel radius, and turns of the steering wheel per turn of the road wheels
   spin(angle: number, steer: number): void; display(gear: number, kmh: number, rpm: number): void;
   cockpit(inside: boolean): void; reach(): void; braking(on: boolean): void;
 }
@@ -259,7 +260,7 @@ export function buildCar(env: THREE.Texture | null = null): CarModel {
   const g = cv.getContext('2d')!;
   let last = '';
   return {
-    root, body, wheel, reach,
+    root, body, wheel, reach, radius: 0.36, ratio: 7,
     cockpit(inside) { driver.visible = !inside; },
     braking(on) { lamp.color.setHex(on ? 0xff2a14 : 0x3a0705); },
     spin(angle, steer) { for (const h of hubs) { h.roll.rotation.x = -angle; if (h.front) h.steer.rotation.y = steer; } },

@@ -13,14 +13,14 @@ export interface Feel {
   speed: number;
 }
 const unit = (v: number) => Math.min(1, Math.max(0, v));
-const WHEEL = 0.95, RIB = 1.2; // half track, and spacing of the kerb stripes, m
+const RIB = 1.2; // spacing of the kerb stripes, m
 
 export function steeringWeight(slip: number) {
   const force = Math.sin(1.35 * Math.atan(2.35 * slip)), trail = Math.max(0, 1 - slip / 1.25);
   return unit((force * trail) / 0.435);
 }
 export function feelOf(car: Car): Feel {
-  const t = car.track, under = [WHEEL, -WHEEL].map((d) => { const l = car.l + d; return Math.abs(l) < t.half ? 'road' : surfaceAt(t, car.i, l); }), moving = unit((car.vx - 2) / 8);
+  const t = car.track, wheel = car.spec.halfTrack, under = [wheel, -wheel].map((d) => { const l = car.l + d; return Math.abs(l) < t.half ? 'road' : surfaceAt(t, car.i, l); }), moving = unit((car.vx - 2) / 8);
   const loose = under.filter((u) => u === 'grass' || u === 'gravel').length * 0.3 + (under.includes('gravel') ? 0.2 : 0);
   return {
     front: car.front * moving, rear: car.rear * moving, weight: steeringWeight(car.front) * moving, lock: car.lock * moving, spin: car.spin * moving,

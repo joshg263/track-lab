@@ -4,11 +4,13 @@ import { smooth } from './smooth.ts';
 import { placeKerbs } from './kerbs.ts';
 import { inLane, planPit, type Pit, type PitChoice } from './pits.ts';
 export { smooth };
-import { FALL_MAX, RISE_MAX, STRIP, sizeRunoff, type CornerRunoff, type RunoffSide, type Surface } from './runoff.ts';
+import { vehicleOf, type Kind, type Vehicle } from './vehicle.ts';
+import type { RuleSet } from './rules.ts';
+import { FALL_MAX, RISE_MAX, STRIP, runoffFigures, sizeRunoff, type CornerRunoff, type RunoffSide, type Surface } from './runoff.ts';
 
 // A corner is where two straights would meet, plus how it is rounded off.
 export interface Corner { x: number; y: number; r: number; bank: number; dz: number; surf?: Surface }
-export interface Layout { name: string; width: number; dig: number; grade: number; stands: number; pit?: PitChoice; corners: Corner[] }
+export interface Layout { name: string; width: number; dig: number; grade: number; stands: number; pit?: PitChoice; kind?: Kind; rules?: RuleSet; corners: Corner[] }
 export type Ground = (x: number, y: number) => number;
 
 export const KERB = 1.3;
@@ -18,6 +20,7 @@ export const SERVICE = 6;       // flat strip behind the barrier
 
 export interface CornerInfo { index: number; s: number; radius: number; speed: number; left: boolean }
 export interface Track {
+  spec: Vehicle;                            // what the track is for
   n: number; ds: number; length: number; half: number;
   x: Float64Array; y: Float64Array; z: Float64Array; terrain: Float64Array;
   tx: Float64Array; ty: Float64Array;      // unit tangent; left normal is (-ty, tx)
@@ -147,12 +150,13 @@ function findCrossing(x: Float64Array, y: Float64Array): [number, number] | null
 }
 
 export function buildTrack(layout: Layout, ground: Ground, quick = false, inside: (x: number, y: number) => boolean = () => true): Track {
+  const spec = vehicleOf(layout.kind), spacing = spec.spacing;
   const raw = centreline(layout.corners);
   const m = raw.pts.length;
   // Even spacing first, so smoothing (the easement into each corner) is even too.
-  const first = resample(Float64Array.from(raw.pts, (p) => p.x), Float64Array.from(raw.pts, (p) => p.y), 2);
+  const first = resample(Float64Array.from(raw.pts, (p) => p.x), Float64Array.from(raw.pts, (p) => p.y), spacing);
   let apexS = raw.apex.map((i) => first.acc[Math.min(i, m)]);
-  const sm = resample(smooth(first.x, 3.2), smooth(first.y, 3.2), 2);
+  const sm = resample(smooth(first.x, 3.2), smooth(first.y, 3.2), spacing);
   const { n, ds, length } = sm;
   apexS = apexS.map((s) => (s / first.length) * length);
 
@@ -163,7 +167,7 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false, inside
     const nx = order[(i + 1) % order.length];
     const reach = (q: number) => Math.min(raw.radius[q], 400) * 0.5;
     const gap = mod(nx.s - o.s, length) - reach(o.i) - reach(nx.i);
-    if (gap > bestGap) { bestGap = gap; startS = mod(o.s + mod(nx.s - o.s, length) * 0.55, length); }
+    if (gap > bestGap) { bestGap = gap; startS = mod(o.s + mod(nx.s - o.s, length) * spec.startAt, length); }
   });
   const shift = Math.round(startS / ds) % n;
   const roll = (a: Float64Array) => Float64Array.from(a, (_, i) => a[(i + shift) % n]);
@@ -199,12 +203,12 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false, inside
   const lift = eased((c) => c.dz);
   const target: number[] = Array.from(terrain, (t, i) => t + lift[i]);
   // PR #12's constraint fit: stay near the ground inside grade, crest, dip and dig limits.
-  const pn = Math.round(length / 6), pds = length / pn;
+  const pn = Math.round(length / (3 * spacing)), pds = length / pn;
   const at = (a: ArrayLike<number>, f: number) => { const i = Math.floor(f), u = f - i; return a[mod(i, n)] * (1 - u) + a[mod(i + 1, n)] * u; };
   const coarse = Array.from(smooth(Float64Array.from({ length: pn }, (_, i) => at(target, (i * n) / pn)), 3));
   const fit = fitProfile(coarse, pds, {
     maxCutFillM: layout.dig, maxGrade: layout.grade / 100,
-    minCrestRadiusM: 900, minDipRadiusM: 550, maxSweeps: quick ? 0 : 1500,
+    minCrestRadiusM: spec.crest, minDipRadiusM: spec.dip, maxSweeps: quick ? 0 : 1500,
   }) as { z: number[]; solve_status: string };
   const z = smooth(Float64Array.from(x, (_, i) => { const f = (i * pn) / n, a = Math.floor(f), u = f - a; return fit.z[a % pn] * (1 - u) + fit.z[(a + 1) % pn] * u; }), 5);
 
@@ -221,7 +225,7 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false, inside
   const half = layout.width / 2;
   let line = new Float64Array(n), lineK = k, speed = new Float64Array(n), speedAt = new Float64Array(n), lapTime = 0;
   if (!quick) {
-    const r = racingLine({ n, ds, half, x, y, tx, ty, k, kv, grade, camber });
+    const r = racingLine({ spec, n, ds, half, x, y, tx, ty, k, kv, grade, camber });
     line = r.line as Float64Array<ArrayBuffer>; lineK = r.lineK; lapTime = r.time;
     speed = r.v as Float64Array<ArrayBuffer>; speedAt = r.at as Float64Array<ArrayBuffer>;
   }
@@ -238,6 +242,7 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false, inside
 
   const none = new Float64Array(n);
   const track: Track = {
+    spec,
     flatL: none, flatR: none, kerbL: new Uint8Array(n), kerbR: new Uint8Array(n), pit: null,
     n, ds, length, half, x, y, z, terrain, tx, ty, k, kv, grade, camber, barL: new Float64Array(n).fill(half + 10), barR: new Float64Array(n).fill(half + 10),
     line, lineK, speed, speedAt, lapTime, topSpeed: Math.max(...speed),
@@ -246,12 +251,12 @@ export function buildTrack(layout: Layout, ground: Ground, quick = false, inside
   };
   if (!quick) {
     [track.kerbL, track.kerbR] = placeKerbs(track);
-    track.pit = track.crossing ? null : planPit(track, inside, layout.pit);
+    track.pit = track.crossing || spec.kind === 'kart' ? null : planPit(track, inside, layout.pit);
     track.runoff = sizeRunoff(track, (i) => layout.corners[i].surf ?? null);
     track.barL = track.runoff.left.bar; track.barR = track.runoff.right.bar;
   }
   const { barL, barR, pit } = track;
-  const flat = (bar: Float64Array, side: number) => Float64Array.from(bar, (v, i) => Math.max(v + SERVICE, pit?.side === side ? pit.flat[i] : 0));
+  const flat = (bar: Float64Array, side: number) => Float64Array.from(bar, (v, i) => Math.max(v + runoffFigures(track).service, pit?.side === side ? pit.flat[i] : 0));
   track.flatL = flat(barL, 1); track.flatR = flat(barR, -1);
   let cut = 0, fill = 0, maxCut = 0, maxFill = 0, climb = 0, maxGrade = 0;
   for (let i = 0; i < n; i++) {

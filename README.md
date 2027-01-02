@@ -19,6 +19,7 @@ The app is a browser game-style editor on real elevation data for the Nishiwaki 
 - **Racing line and kerbs.** The line is worked out from lap time and uses the full road. Raised kerbs go where it clips an apex, and dropped kerbs where it runs wide at the exit.
 - **Pits and paddock.** A drivable pit lane, garages, race control and paddock beside the start straight, on either side. The pit limiter holds 80 km/h.
 - **Grandstands.** One long main stand opposite the pits, then stands at the corners that add the most: corners in view, close action, and parts of the lap no other stand sees. Tap one to see what it sees, or watch a lap from its seats.
+- **Kart track.** Choose "Kart track" as the venue to design and drive a small track in a rental-style kart. The facts, lap estimate, run-off and camera all switch to kart figures, and a panel checks the layout against published kart rules as you edit. Kart and car designs are saved separately.
 - **Compare.** Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
 
 One set of car figures drives both the lap estimate and the car: downforce, drag, engine power, shared tyre grip for turning and braking, and lighter or heavier grip over crests and dips. It is meant to be believable, not a validated model of a real car.
@@ -35,6 +36,12 @@ Kerbs: the FIA's [circuit drawing format](https://www.fia.com/file/2900/download
 
 Pits: Appendix O advises a pit lane at least 12 m wide beside the starting straight, with a pit wall and signalling platform between them. Ramp lengths, garage and paddock sizes, 11 teams and the 80 km/h limit are ours. As with run-off, both documents were read through search extracts.
 
+### Kart track: what is regulation and what is ours
+
+Pick the rules to check against: FIA Karting Grade 1, 2 or 3 (3 to start with), or the Japanese JAF categories. Each check in the panel shows its limit and is marked as a regulation, with a link, or as our assumption. The limits are in `src/core/rules.ts`. This is a design aid, not a homologation check, and it does not cover everything those rules ask for.
+
+Ours, not regulation: the kart itself (240 kg with driver, 6.1 kW, 75 km/h flat out, rear brakes only, in `src/core/vehicle.ts`), and the run-off figures in `src/core/runoff.ts`: a target of 25 km/h into a barrier, half the braking lost in the brake-problem case, and grip and gravel figures. The lap estimate has not been compared with a real kart. There are no kart pits or paddock yet.
+
 ### iPhone app
 
 The same game in a native shell (`ios/`), with vibration through Apple's Core Haptics. You need a Mac with Xcode, and an iPhone on iOS 16.4 or later.
@@ -45,7 +52,7 @@ The same game in a native shell (`ios/`), with vibration through Apple's Core Ha
 
 With a free Apple ID the app stops opening after 7 days until you press Run again. Run `npm run ios` again after changing the game.
 
-Not built yet: bridges, ghost laps, other sites, and overtaking or flow scoring.
+Not built yet: bridges, ghost laps, other sites, other venue types, kart pits, and overtaking or flow scoring.
 
 ```bash
 npm install

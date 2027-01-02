@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sectionHeight, type Track } from '../core/track.ts';
-import { ASSUME } from '../core/runoff.ts';
+import { runoffFigures } from '../core/runoff.ts';
 import { MAIN_ROWS, MODULE, RISE, ROWS, RUN, placeStands, type Stand } from '../core/stands.ts';
 import { PIT, signed } from '../core/pits.ts';
 import type { Terrain } from '../core/terrain.ts';
@@ -119,13 +119,14 @@ export class Props {
 
   // Plain steel where cars would only glance along it, thick belted tyre walls where they would hit it hard.
   private barriers(t: Track) {
+    const plain = runoffFigures(t).plain;
     const pos: number[] = [], col: number[] = [], idx: number[] = [], net: number[] = [], nuv: number[] = [], nidx: number[] = [];
     const steel = new THREE.Color(0xa3aaac), dark = new THREE.Color(0x3a4042), red = new THREE.Color(0xb3261c), white = new THREE.Color(0xe4e4de), tyre = new THREE.Color(0x1c1e1f);
     for (const side of [1, -1]) {
       const bar = side > 0 ? t.barL : t.barR, hits = (side > 0 ? t.runoff!.left : t.runoff!.right).hit, base = pos.length / 3, nb = net.length / 3, stride = 2, m = Math.floor(t.n / stride);
       for (let r = 0; r <= m; r++) {
         const i = (r % m) * stride; let hard = 0; for (let d = -10; d <= 10; d += 1) hard = Math.max(hard, hits[mod(i + d, t.n)]);
-        const soft = hard > ASSUME.plain, deep = soft ? 1.5 : 0.15, belt = (r >> 2) % 2 ? red : white;
+        const soft = hard > plain, deep = soft ? 1.5 : 0.15, belt = (r >> 2) % 2 ? red : white;
         const put = (l: number, h: number, c: THREE.Color) => { const q = l * side; pos.push(t.x[i] - t.ty[i] * q, sectionHeight(t, i, q) + h, -(t.y[i] + t.tx[i] * q)); col.push(c.r, c.g, c.b); };
         const b = bar[i];
         put(b, -0.4, soft ? tyre : dark); put(b, 0.3, soft ? tyre : dark); put(b, 0.32, soft ? belt : steel); put(b, 0.78, soft ? belt : steel); put(b, 0.8, soft ? tyre : steel); put(b, 1.08, soft ? tyre : steel); put(b + deep, 1.08, soft ? tyre : steel); put(b + deep, -0.4, dark);

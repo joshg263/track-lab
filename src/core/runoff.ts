@@ -1,4 +1,4 @@
-import { CAR, G } from './vehicle.ts';
+import { G } from './vehicle.ts';
 import { SERVICE, StationGrid, smooth, type Track } from './track.ts';
 
 // Run-off sizing. Method: like the FIA's circuit simulation, send cars off the road from points all
@@ -20,6 +20,16 @@ export const ASSUME = {
   plain: 7,               // m/s into the barrier that a plain barrier should see
 };
 
+// The same method for both machines, each with its own sizes.
+const F1 = { ...ASSUME, depthMin: DEPTH_MIN, depthMax: DEPTH_MAX, base: 5, real: 18, neighbour: 45, service: 6, atLeast: 0, surfaceFrom: 13, surfaceOver: 8 };
+// Karts arrive slower but have no bodywork, so the target speed into a barrier is lower. They have one brake on
+// one axle, so a brake problem costs more. CIK-FIA asks for a simulation at kart speed rather than a fixed depth,
+// so like the car's these numbers are our assumptions.
+// Barriers never come closer than 2 m: wider than CIK-FIA's 1.8 m verge, and equal to JAF's minimum. Outside
+// corners they stand at least 5 m back, as JAF asks at fast ones.
+const KARTING: typeof F1 = { ...F1, slide: 0.85, aeroLeft: 0, brakeLoss: 0.5, gravelG: 0.95, skip: 2, absorb: 7, plain: 3.5, depthMin: 5, depthMax: 30, base: 2.2, real: 4, neighbour: 24, service: 2.5, atLeast: 6, surfaceFrom: 3.5, surfaceOver: 2 };
+export const runoffFigures = (t: Pick<Track, 'spec'>) => (t.spec.kind === 'kart' ? KARTING : F1);
+
 export type Surface = 'gravel' | 'asphalt';
 export interface RunoffSide {
   bar: Float64Array;                       // barrier distance from the centreline
@@ -33,7 +43,7 @@ const mod = (i: number, n: number) => ((i % n) + n) % n;
 export const STRIP = 2.6; // kerb then a grass strip, before any run-off surface
 
 export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null): { left: RunoffSide; right: RunoffSide; corners: CornerRunoff[] } {
-  const { n, ds, half } = t, st = (m: number) => Math.round(m / ds);
+  const { n, ds, half } = t, CAR = t.spec, A = runoffFigures(t), st = (m: number) => Math.round((m * CAR.scale) / ds);
   // Which corner does each station belong to?
   const owner = new Int16Array(n);
   let cur = t.corners.length - 1;
@@ -46,7 +56,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
     for (let d = -st(170); d <= st(30); d++) approach = Math.max(approach, t.speed[mod(at + d, n)]);
     for (let d = -st(30); d <= st(30); d++) slow = Math.min(slow, t.speed[mod(at + d, n)]);
     // Heavy braking: asphalt lets a driver keep braking and steering. Fast corners: gravel sheds speed sooner.
-    const surface: Surface = choice(c.index) ?? (approach - slow > 24 ? 'asphalt' : 'gravel');
+    const surface: Surface = choice(c.index) ?? (approach - slow > 24 * CAR.scale ? 'asphalt' : 'gravel');
     return { approach, slow, surface };
   });
 
@@ -63,9 +73,9 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
       for (let d = 0; d < 9; d++) { const k = (j + d) % n, e = (x - t.x[k]) ** 2 + (y - t.y[k]) ** 2; if (e < bd) { bd = e; bj = k; } }
       j = bj;
       const l = (-(x - t.x[j]) * t.ty[j] + (y - t.y[j]) * t.tx[j]) * side, edge = l - half;
-      let g = ASSUME.slide * (1 + (ASSUME.aeroLeft * CAR.downforce * v2) / CAR.mass / G);
-      if (edge > 0 && edge < STRIP) g = ASSUME.grassG;
-      else if (edge > 0 && surface === 'gravel') { dug += step; g = dug < ASSUME.skip ? 0.3 : ASSUME.gravelG; }
+      let g = A.slide * (1 + (A.aeroLeft * CAR.downforce * v2) / CAR.mass / G);
+      if (edge > 0 && edge < STRIP) g = A.grassG;
+      else if (edge > 0 && surface === 'gravel') { dug += step; g = dug < A.skip ? 0.3 : A.gravelG; }
       const toward = (-hx * t.ty[j] + hy * t.tx[j]) * side, along = hx * t.tx[j] + hy * t.ty[j];
       const climb = t.grade[j] * along + Math.min(RISE_MAX, Math.max(-FALL_MAX, t.camber[j] * side)) * toward;
       v2 -= 2 * (Math.max(0, g + climb) * G + (CAR.drag * v2) / CAR.mass) * step;
@@ -80,7 +90,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
       if (Math.abs(bend) < 1 / 700) continue;
       const side = bend > 0 ? -1 : 1, me = info[owner[i]];
       let top = t.speed[i]; for (let d = 0; d < st(170); d += 6) top = Math.max(top, t.speed[mod(i - d, n)]);
-      const v = t.speed[i], late = Math.sqrt(v * v + ASSUME.brakeLoss * (top * top - v * v));
+      const v = t.speed[i], late = Math.sqrt(v * v + A.brakeLoss * (top * top - v * v));
       shoot(i, v, side, me.surface, visitor(i, side));
       if (late > v + 2) shoot(i, late, side, me.surface, visitor(i, side));
     }
@@ -88,12 +98,14 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
 
   // 1. How far out must the barrier be for the impact to be survivable?
   const need = { 1: new Float64Array(n), [-1]: new Float64Array(n) } as Record<number, Float64Array>;
-  for (let i = 0; i < n; i++) need[1][i] = need[-1][i] = half + 5 + t.speed[i] * 0.05;
+  for (let i = 0; i < n; i++) need[1][i] = need[-1][i] = half + A.base + t.speed[i] * 0.05;
   departures((_i, side) => (s) => {
     const a = need[side], depth = s.l - half;
-    if (s.angle > ASSUME.shallow && s.out > ASSUME.absorb && s.l > a[s.j]) a[s.j] = Math.min(half + DEPTH_MAX, s.l + 4);
-    return depth < DEPTH_MAX;
+    if (s.angle > A.shallow && s.out > A.absorb && s.l > a[s.j]) a[s.j] = Math.min(half + A.depthMax, s.l + 4);
+    return depth < A.depthMax;
   });
+
+  if (A.atLeast) for (const c of t.corners) for (let m = -6; m <= 15; m += ds) { const a = need[c.left ? -1 : 1], j = mod(Math.round((c.s + m) / ds), n); a[j] = Math.max(a[j], half + A.atLeast); }
 
   // 2. Fit it on the ground: no overlap with other parts of the lap.
   const grid = new StationGrid(t.x, t.y, 40, 2), near: number[] = [];
@@ -101,7 +113,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
     let a = need[side];
     // Real corners get at least the typical minimum.
     const big = new Float64Array(n); for (let i = 0; i < n; i++) big[i] = a[i];
-    for (let i = 0; i < n; i++) if (a[i] > half + 18) big[i] = Math.max(a[i], half + DEPTH_MIN);
+    for (let i = 0; i < n; i++) if (a[i] > half + A.real) big[i] = Math.max(a[i], half + A.depthMin);
     // Fences open and close at a sensible angle.
     a = big.slice(); const rate = 0.55 * ds;
     for (let p = 0; p < 2; p++) { for (let i = 0; i < n; i++) a[(i + 1) % n] = Math.max(a[(i + 1) % n], a[i] - rate); for (let i = n - 1; i >= 0; i--) a[i] = Math.max(a[i], a[(i + 1) % n] - rate); }
@@ -111,9 +123,9 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
       const nx = -t.ty[i] * side, ny = t.tx[i] * side; let q = want[i];
       if (t.k[i] * side > 0.0015) q = Math.min(q, 0.72 / Math.abs(t.k[i]));
       for (const j of grid.near(t.x[i], t.y[i], 2 * q + 6, near)) {
-        const arc = Math.abs(i - j); if (Math.min(arc, n - arc) * ds < 45) continue;
+        const arc = Math.abs(i - j); if (Math.min(arc, n - arc) * ds < A.neighbour) continue;
         const dx = t.x[j] - t.x[i], dy = t.y[j] - t.y[i], f = nx * dx + ny * dy;
-        if (f > 0.5) q = Math.min(q, (dx * dx + dy * dy) / (2 * f) - SERVICE * 0.5 - 0.7 * Math.abs(t.z[i] - t.z[j]));
+        if (f > 0.5) q = Math.min(q, (dx * dx + dy * dy) / (2 * f) - A.service * 0.5 - 0.7 * Math.abs(t.z[i] - t.z[j]));
       }
       // Keep other stretches' run-off out of the paddock.
       if (t.pit) for (const j of grid.near(t.x[i], t.y[i], q + 100, near)) {
@@ -130,7 +142,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
     if (pit) for (let i = 0; i < n; i++) if (pit.edge[i]) bar[i] = want[i] = pit.edge[i];
     const tar = new Float64Array(n), gra = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      const depth = bar[i] - half, on = Math.min(1, Math.max(0, (depth - 13) / 8)), kind = info[owner[i]].surface;
+      const depth = bar[i] - half, on = Math.min(1, Math.max(0, (depth - A.surfaceFrom) / A.surfaceOver)), kind = info[owner[i]].surface;
       tar[i] = STRIP + (kind === 'asphalt' ? (depth > 45 ? depth * 0.62 : depth) - STRIP : 0) * on;
       gra[i] = kind === 'asphalt' ? (depth > 45 ? depth * 0.62 : depth + 3) : STRIP + 1.5 + (1 - on) * (depth - STRIP);
     }
@@ -143,7 +155,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
   const check = () => departures((_i, side) => (s) => {
     const r = side > 0 ? left : right;
     if (s.l < r.bar[s.j]) return true;
-    if (s.angle > ASSUME.shallow || s.out > ASSUME.absorb) r.hit[s.j] = Math.max(r.hit[s.j], s.out);
+    if (s.angle > A.shallow || s.out > A.absorb) r.hit[s.j] = Math.max(r.hit[s.j], s.out);
     return false;
   });
   check();
@@ -151,9 +163,9 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
     let again = false;
     for (const side of [1, -1]) {
       const r = side > 0 ? left : right, a = need[side];
-      for (let i = 0; i < n; i++) if (r.hit[i] > ASSUME.absorb && r.want[i] < half + DEPTH_MAX - 1) {
+      for (let i = 0; i < n; i++) if (r.hit[i] > A.absorb && r.want[i] < half + A.depthMax - 1) {
         again = true;
-        const v = Math.min(half + DEPTH_MAX, r.want[i] + (r.hit[i] ** 2 - ASSUME.absorb ** 2) / (2 * G) + 2);
+        const v = Math.min(half + A.depthMax, r.want[i] + (r.hit[i] ** 2 - A.absorb ** 2) / (2 * G) + 2);
         for (let d = -4; d <= 4; d++) { const j = mod(i + d, n); a[j] = Math.max(a[j], v); }
       }
     }
@@ -168,7 +180,7 @@ export function sizeRunoff(t: Track, choice: (corner: number) => Surface | null)
       if (owner[i] !== q) continue;
       want = Math.max(want, side.want[i] - half); have = Math.max(have, side.bar[i] - half); hit = Math.max(hit, side.hit[i]); gap = Math.max(gap, side.want[i] - side.bar[i]);
     }
-    return { index: c.index, left: c.left, surface: info[q].surface, approach: info[q].approach, want, have, hit, ok: hit <= ASSUME.absorb * 1.1 };
+    return { index: c.index, left: c.left, surface: info[q].surface, approach: info[q].approach, want, have, hit, ok: hit <= A.absorb * 1.1 };
   });
   return { left, right, corners };
 }

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Terrain } from '../src/core/terrain.ts';
-import { buildTrack, type Track } from '../src/core/track.ts';
-import { RAVINE, TERRACES, fromControlPoints } from '../src/core/layouts.ts';
+import { buildTrack, type Layout, type Track } from '../src/core/track.ts';
+import { KART_TRACK, RAVINE, TERRACES, fromControlPoints } from '../src/core/layouts.ts';
 import { ASSUME, DEPTH_MAX } from '../src/core/runoff.ts';
 import { placeStands } from '../src/core/stands.ts';
 import { surfaceAt } from '../src/core/track.ts';
@@ -13,6 +13,8 @@ import { APEX, EXIT } from '../src/core/kerbs.ts';
 import { feelOf, iphone, knocks, motors, steeringWeight } from '../src/core/feel.ts';
 import { axis, pedals, reach } from '../src/core/stick.ts';
 import { Car, autopilot } from '../src/core/car.ts';
+import { RULE_SETS, checkKart, type Check, type RuleSet } from '../src/core/rules.ts';
+import { KART } from '../src/core/vehicle.ts';
 
 const dir = new URL('../data/sites/nishiwaki_basin/', import.meta.url);
 const json = (f: string) => JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8'));
@@ -245,4 +247,66 @@ test('feel: steering builds then goes light, and slip, kerbs and brakes each say
   // One wheel on a kerb is enough.
   const k = folded.kerbL.findIndex((v) => v > 0); car.place(k * folded.ds, 40); car.i = k; car.l = folded.half - 0.6;
   assert.ok(feelOf(car).kerbL && !feelOf(car).kerbR && motors(feelOf(car), 0).big > 0.5); assert.ok(i > 0);
+});
+
+const checks = (change: (l: Layout) => void = () => {}, rules: RuleSet = 'fia3') => { const l = structuredClone(KART_TRACK); l.rules = rules; change(l); return checkKart(buildTrack(l, ground), l); };
+const failed = (c: Check[]) => c.filter((q) => !q.ok).map((q) => q.label);
+// The start straight runs along the top of the map between the last corner and the first.
+const stretch = (m: number) => (l: Layout) => { const n = l.corners.length; for (const i of [0, 1]) l.corners[i].x -= m; for (const i of [n - 2, n - 1]) l.corners[i].x += m; };
+
+test('kart track passes every rule set, and each limit says where it comes from', () => {
+  for (const r of RULE_SETS) {
+    const c = checks(undefined, r.id); assert.deepEqual(failed(c), [], r.name);
+    assert.ok(c.length >= 10 && c.every((q) => !q.source || q.source.url?.startsWith('https://')));
+    assert.deepEqual(c.filter((q) => !q.source).map((q) => q.label), ['Run-off']);
+  }
+});
+
+test('kart rules catch a track that breaks them', () => {
+  const grow = (k: number) => (l: Layout) => { for (const c of l.corners) { c.x = -680 + (c.x + 680) * k; c.y = -160 + (c.y + 160) * k; } };
+  assert.ok(failed(checks(grow(0.6))).includes('Length'));
+  assert.ok(failed(checks(grow(1.6))).includes('Length'));
+  assert.ok(failed(checks((l) => { l.width = 6; })).includes('Width'));
+  assert.ok(failed(checks((l) => { l.width = 13; }, 'jaf-national')).includes('Width'));
+  assert.ok(failed(checks(stretch(-25))).includes('Start straight'));
+  assert.ok(failed(checks(stretch(12))).includes('Longest straight'));
+  assert.ok(!failed(checks(stretch(12), 'fia1')).includes('Longest straight'), 'Grade 1 allows a longer one');
+  assert.ok(failed(checks((l) => { for (const c of l.corners) c.bank = 8; })).includes('Banking'));
+  // Push turn 3's leg down onto the one below it.
+  assert.ok(failed(checks((l) => { l.corners[2].y -= 24; l.corners[2].x += 6; })).includes('Between stretches of track'));
+  // A long straight into a tight turn, with another stretch of track 13 m behind it: no room for enough run-off.
+  const boxedIn = checks((l) => { l.width = 5; l.corners = [[-940, -100], [-640, -100], [-640, -200], [-627, -200], [-627, -40], [-940, -40]].map(([x, y]) => ({ x, y, r: 6, bank: 0, dz: 0 })); });
+  assert.ok(failed(boxedIn).includes('Run-off'));
+});
+
+test('the autopilot laps the kart track on the road, near the estimate, at kart speeds', () => {
+  const t = buildTrack(KART_TRACK, ground), r = lap(t, 120); console.log(r, 'estimate', t.lapTime);
+  assert.equal(t.spec, KART); assert.equal(t.pit, null);
+  assert.equal(r.hits, 0); assert.equal(r.off, 0); assert.ok(Math.abs(r.time / t.lapTime - 1) < 0.08);
+  assert.ok(t.topSpeed * 3.6 > 60 && t.topSpeed * 3.6 <= 75); assert.ok(r.maxLat > 8 && r.maxLat < 16);
+  const edited = structuredClone(KART_TRACK); edited.corners[13].r = 14; assert.notEqual(buildTrack(edited, ground).lapTime, t.lapTime);
+  const { kind: _, rules: __, ...asCar } = KART_TRACK; assert.ok(buildTrack({ ...asCar, width: 10 }, ground).lapTime < t.lapTime * 0.8, 'a car is much quicker round it');
+});
+
+test('a kart can be driven on keys without spinning, and crawls out of gravel', () => {
+  const t = buildTrack(KART_TRACK, ground);
+  for (const v of [8, 14, 20]) for (const brake of [0, 1]) {
+    const car = new Car(t); car.place(t.length - 80, v); let worst = 0;
+    for (let i = 0; i < 240; i++) { car.step({ steer: Math.floor(i / 60) % 2 ? -1 : 1, throttle: 1 - brake, brake }, 1 / 240); if (car.vx > 4 && !car.hit) worst = Math.max(worst, Math.abs(Math.atan2(car.vy, car.vx))); }
+    assert.ok(worst < 0.5, `slid ${worst.toFixed(2)} rad from ${v} m/s, brake ${brake}`);
+  }
+  for (let i = 0; i < t.n; i += 40) for (const side of [1, -1]) {
+    const l = (side > 0 ? t.barL[i] : t.barR[i]) - 1, car = new Car(t); car.place(i * t.ds, 0);
+    car.x = t.x[i] - t.ty[i] * side * l; car.y = t.y[i] + t.tx[i] * side * l; let back = false;
+    for (let k = 0; k < 240 * 30 && !back; k++) { car.step(autopilot(car, 0.5), 1 / 240); back = Math.abs(car.l) < t.half; }
+    assert.ok(back, `${surfaceAt(t, i, side * l)} at ${i} m`);
+  }
+});
+
+test('kart links keep their venue, rules and width, and car links stay car links', () => {
+  const l = structuredClone(KART_TRACK); l.width = 7; l.rules = 'jaf-semi'; l.corners[2].r = 7;
+  assert.deepEqual(decodeLayout(encodeLayout(l), terrain), l);
+  assert.equal(decodeLayout(encodeLayout(RAVINE), terrain)!.kind, undefined);
+  const narrow = [2, 'Narrow', 6, 30, 3, RAVINE.corners.map((c) => [c.x, c.y, 7, 0, 0]), 5], car = decodeLayout(btoa(JSON.stringify(narrow)), terrain)!;
+  assert.deepEqual([car.width, car.grade, car.corners[0].r], [10, 5, 14]);
 });

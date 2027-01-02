@@ -81,3 +81,5 @@ nav { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px;
 @media (max-width: 760px) and (max-height: 520px) and (orientation: landscape) { .corner #layout, .setup #layout, .corner #share, .setup #share { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 #panel .add { float: right; min-height: 34px; padding: 0 10px; font-size: 14px; border-color: var(--rule); margin-left: 8px; }
+/* Kart rules: one line to read, the detail on request. */
+#checks { margin: 10px 0 4px; padding: 8px 0; border: solid var(--rule); border-width: 1px 0; } #checks summary { cursor: pointer; font-weight: 600; min-height: 28px; line-height: 28px; } #checks ul { list-style: none; padding: 0; } #checks li { display: grid; font-size: 13px; padding: 6px 0; } #checks li b { font-size: 14px; font-weight: 600; } #checks li span, #checks li a, #checks p { color: var(--soft); font-size: 13px; }

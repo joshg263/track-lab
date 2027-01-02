@@ -7,6 +7,7 @@ export class Sound {
   private tone!: BiquadFilterNode; private engine!: GainNode; private wind!: GainNode; private squeal!: GainNode; private rumble!: GainNode;
   private scrub!: GainNode; private kerb!: GainNode; private grab!: GainNode; private rib!: OscillatorNode; private thud!: GainNode; private master!: GainNode;
   on = true;
+  kart = false; // one cylinder instead of six
 
   start(use?: BaseAudioContext) {
     if (!this.ctx) {
@@ -43,7 +44,7 @@ this.wind = noise('bandpass', 620, 0.5); this.rumble = noise('lowpass', 110, 1);
   level() { if (this.ctx) this.master.gain.setTargetAtTime(this.on ? 0.42 : 0, this.ctx.currentTime, 0.05); }
 update(rpm: number, throttle: number, f: Feel) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, hz = (rpm / 60) * 1.5, up = (v: number) => Math.max(0, Math.min(1, v)); // V6 half-order fundamental
+    const t = this.ctx.currentTime, hz = (rpm / 60) * (this.kart ? 1 : 1.5), up = (v: number) => Math.max(0, Math.min(1, v)); // V6 half-order fundamental
     [hz, hz * 2.01, hz * 3, hz * 0.5].forEach((q, i) => this.osc[i].frequency.setTargetAtTime(q, t, 0.015));
     this.tone.frequency.setTargetAtTime(500 + rpm * 0.12 + throttle * 2600, t, 0.04);
     // The engine gives way as the tyres start talking.

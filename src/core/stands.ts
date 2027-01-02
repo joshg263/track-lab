@@ -57,16 +57,17 @@ export function placeStands(t: Track, height: (x: number, y: number) => number, 
   const picked: Stand[] = [], seen = new Float64Array(m);
   const take = (c: Stand) => { picked.push(c); for (let q = 0; q < m; q++) seen[q] += c.sees[q]; };
 
-  const p = t.pit, centre = p ? (p.boxFrom + p.boxTo) / 2 : 0;
-  main: for (let long = 12; long >= 3; long--) for (const side of p ? [-p.side] : [1, -1]) for (const shift of [0, -30, 30, -60, 60, -90, 90]) {
+  const p = t.pit, kart = t.spec.kind === 'kart', centre = p ? (p.boxFrom + p.boxTo) / 2 : 0;
+  // A kart track gets short corner stands only.
+  if (!kart) main: for (let long = 12; long >= 3; long--) for (const side of p ? [-p.side] : [1, -1]) for (const shift of [0, -30, 30, -60, 60, -90, 90]) {
     const g = spot(mod(Math.round((centre + shift) / t.ds), t.n), side, long, true); if (g) { take(look(g)); break main; }
   }
   const all: Stand[] = [];
   t.corners.forEach((c, turn) => {
-    for (let d = -88; d <= 132; d += 22) for (const side of [1, -1]) {
+    for (let d = kart ? -33 : -88; d <= (kart ? 44 : 132); d += kart ? 11 : 22) for (const side of [1, -1]) {
       const i = mod(Math.round((c.s + d) / t.ds), t.n), s = i * t.ds > t.length / 2 ? i * t.ds - t.length : i * t.ds;
       if (p && s > p.from - 20 && s < p.to + 20) continue; // the straight belongs to the main stand
-      for (const long of [5, 4, 3]) { const g = spot(i, side, long, false); if (g) { g.turn = turn + 1; all.push(look(g)); break; } }
+      for (const long of kart ? [2, 1] : [5, 4, 3]) { const g = spot(i, side, long, false); if (g) { g.turn = turn + 1; all.push(look(g)); break; } }
     }
   });
   while (picked.length < count) {

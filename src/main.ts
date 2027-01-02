@@ -16,10 +16,12 @@ import layoutC from '../data/sites/nishiwaki_basin/layouts/layout_c_arena.json';
 import version1 from '../data/sites/nishiwaki_basin/layouts/edits/version-1.json';
 import { inLane } from './core/pits.ts';
 import { depthOf, seatHeight } from './core/stands.ts';
-import { ASSUME, DEPTH_MIN } from './core/runoff.ts';
+import { runoffFigures } from './core/runoff.ts';
 import { Terrain } from './core/terrain.ts';
 import { buildTrack, type Corner, type Layout, type Track } from './core/track.ts';
-import { RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
+import { KART_TRACK, RAVINE, TERRACES, fromControlPoints } from './core/layouts.ts';
+import { KART_LIMITS, RULE_SETS, checkKart, ruleSet, type RuleSet } from './core/rules.ts';
+import type { Kind } from './core/vehicle.ts';
 import { decodeLayout, encodeLayout, snap } from './core/share.ts';
 import { feelOf, talk, type Feel } from './core/feel.ts';
 import { Rumble, appCopy, canRumble, inApp } from './rumble.ts';
@@ -29,6 +31,7 @@ import { Carver, GroundMesh } from './world/ground.ts';
 import { buildPitGround, buildRoad, buildRunoff, lineAid } from './world/road.ts';
 import { Props } from './world/props.ts';
 import { buildCar } from './world/carModel.ts';
+import { buildKart } from './world/kartModel.ts';
 import { buildSky, SUN } from './world/sky.ts';
 import { Sound } from './audio.ts';
 
@@ -38,9 +41,10 @@ const mod = (i: number, n: number) => ((i % n) + n) % n;
 const copy = (l: Layout): Layout => structuredClone(l);
 const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const SAVE = 'track-lab:layout';
+// Each venue type keeps its own saved layout, so working on one never touches the other.
+const SAVE: Record<Kind, string> = { car: 'track-lab:layout', kart: 'track-lab:kart' }, LAST = 'track-lab:venue';
 
-const PRESETS: Layout[] = [TERRACES, RAVINE, fromControlPoints('Straight and hairpin', layoutA), fromControlPoints('Elevation sweep', layoutB), fromControlPoints('Arena', layoutC), fromControlPoints('Version 1', version1)];
+const PRESETS: Layout[] = [TERRACES, RAVINE, fromControlPoints('Straight and hairpin', layoutA), fromControlPoints('Elevation sweep', layoutB), fromControlPoints('Arena', layoutC), fromControlPoints('Version 1', version1), KART_TRACK];
 
 // ---------- scene ----------
 const canvas = $<HTMLCanvasElement>('view');
@@ -67,7 +71,8 @@ scene.add(sun, sun.target);
 }
 
 let terrain: Terrain, ground: GroundMesh, props: Props, track: Track, road: THREE.Mesh | undefined, apron: THREE.Group | undefined, car: Car;
-const model = buildCar(scene.environment); scene.add(model.root);
+const models = { car: buildCar(scene.environment), kart: buildKart(scene.environment) }; scene.add(models.car.root, models.kart.root);
+let model = models.car;
 const sound = new Sound();
 let mode: 'home' | 'design' | 'drive' = 'home';
 
@@ -85,6 +90,10 @@ let undoStack: Layout[] = [], redoStack: Layout[] = [];
 let selected = -1, lapChange = 0;
 let best: { time: number; at: Float32Array } | null = null;
 
+const kindOf = (l: Layout): Kind => l.kind ?? 'car', karting = () => layout.kind === 'kart';
+// The other venue type's layout, as you left it.
+const parked: Partial<Record<Kind, Layout>> = {};
+const stored = (k: Kind) => { try { return decodeLayout(localStorage.getItem(SAVE[k]) ?? '', terrain); } catch { return null; } };
 const roomy = (x: number, y: number) => terrain.inside(x, y, 45);
 function rebuild(previous?: number) {
   clearTimeout(settle);
@@ -98,11 +107,14 @@ function rebuild(previous?: number) {
   if (apron) { scene.remove(apron); apron.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
   apron = buildRunoff(track); apron.add(buildPitGround(track)); scene.add(apron);
   props.update(track, carver, layout.stands); stand = -1; drawFence(track);
-  car = new Car(track); car.place(track.length - 230);
+  car = new Car(track); car.place(track.length - runUp());
+  const k = kindOf(layout); model = models[k]; models.car.root.visible = k === 'car'; models.kart.root.visible = k === 'kart'; sound.kart = k === 'kart'; orbit.minDistance = k === 'kart' ? 25 : 60;
   drawRibbon(track); placeHandles(track); refreshUi(); drawMap(true);
   $('warn').textContent = track.crossing ? 'The track crosses itself. Bridges aren’t built yet, so move a corner to separate the two sections.'
     : track.profileOk ? '' : `Too steep: ${track.maxGrade.toFixed(0)}% in places. Allow deeper digging, or move the track to gentler ground.`;
 }
+// Where a drive starts, metres before the line.
+const runUp = () => (karting() ? 60 : 230);
 function commit(before: Layout) {
   undoStack.push(before); if (undoStack.length > 80) undoStack.shift();
   redoStack = [];
@@ -110,11 +122,19 @@ function commit(before: Layout) {
   if (!layout.name.endsWith('(edited)')) layout.name += ' (edited)';
   save(); const was = track.lapTime; rebuild(was);
 }
-function save() { try { localStorage.setItem(SAVE, encodeLayout(layout)); } catch { /* private mode */ } }
+function save() { try { localStorage.setItem(SAVE[kindOf(layout)], encodeLayout(layout)); localStorage.setItem(LAST, kindOf(layout)); } catch { /* private mode */ } }
 function travel(from: Layout[], to: Layout[]) {
   const l = from.pop(); if (!l) return;
-  to.push(layout); layout = l; if (selected >= layout.corners.length) selected = -1; save(); rebuild(track.lapTime);
+  const same = kindOf(l) === kindOf(layout); if (!same) parked[kindOf(layout)] = layout;
+  to.push(layout); layout = l; if (selected >= layout.corners.length || !same) selected = -1; save(); rebuild(same ? track.lapTime : undefined); if (!same) overview();
 }
+// Opens another layout. What was on screen stays in Undo, and is kept for when you change venue back.
+function open(next: Layout) {
+  undoStack.push(layout); redoStack = []; if (kindOf(next) !== kindOf(layout)) parked[kindOf(layout)] = layout;
+  layout = next; selected = -1; save(); rebuild(); overview();
+}
+const other = (): Kind => (karting() ? 'car' : 'kart');
+const otherLayout = () => parked[other()] ?? stored(other());
 
 // ---------- design overlay: ribbon and corner handles ----------
 const overlay = new THREE.Group(); scene.add(overlay);
@@ -205,7 +225,7 @@ function drawFence(t: Track) {
   const pos: number[] = [], col: number[] = []; if (!t.runoff) return;
   for (const [r, side] of [[t.runoff.left, 1], [t.runoff.right, -1]] as const) for (let i = 0; i < t.n; i += 3) {
     let hard = 0; for (let d = -8; d <= 8; d++) hard = Math.max(hard, r.hit[mod(i + d, t.n)]);
-    const c = hard > ASSUME.absorb * 1.1 ? HARD : SAFE;
+    const c = hard > runoffFigures(t).absorb * 1.1 ? HARD : SAFE;
     for (const j of [i, (i + 3) % t.n]) { const l = r.bar[j] * side; pos.push(t.x[j] - t.ty[j] * l, t.z[j] + 2, -(t.y[j] + t.tx[j] * l)); col.push(c.r, c.g, c.b); }
   }
   fenceLine.geometry.dispose(); const g = (fenceLine.geometry = new THREE.BufferGeometry());
@@ -242,7 +262,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const before = copy(layout); let corner = h.userData.corner;
   const from = onPlane(e, h.position.y); if (!from) return;
   if (h.userData.add) {
-    corner++; layout.corners.splice(corner, 0, { x: h.position.x, y: -h.position.z, r: 70, bank: 0, dz: 0 });
+    corner++; layout.corners.splice(corner, 0, { x: h.position.x, y: -h.position.z, r: karting() ? 12 : 70, bank: 0, dz: 0 });
   }
   select(corner, h.userData.add);
   drag = { id: e.pointerId, corner, before, sx: e.clientX, sy: e.clientY, moved: h.userData.add, from, origin: { ...layout.corners[corner] }, pending: false, height: h.position.y };
@@ -264,7 +284,7 @@ function preview() {
   if (previewing) return; previewing = true;
   requestAnimationFrame(() => { previewing = false; if (mode !== 'design') return; const t = buildTrack(layout, (x, y) => terrain.sample(x, y), true); drawRibbon(t); placeHandles(t); fenceLine.visible = false;
     // Pause mid-drag and the run-off is worked out for the shape as it stands.
-    clearTimeout(settle); settle = window.setTimeout(() => { if (mode !== 'design') return; const full = buildTrack(layout, (x, y) => terrain.sample(x, y), false, roomy); drawFence(full); if (selected >= 0) runoffNote(full); }, 110); });
+    clearTimeout(settle); settle = window.setTimeout(() => { if (mode !== 'design') return; const full = buildTrack(layout, (x, y) => terrain.sample(x, y), false, roomy); drawFence(full); if (selected >= 0) runoffNote(full); drawChecks(full); }, 110); });
 }
 const drop = (e: PointerEvent) => {
   if (!drag || e.pointerId !== drag.id) return;
@@ -278,7 +298,7 @@ function select(i: number, quiet = false) { selected = i; if (stand >= 0) { stan
 // Adds a corner halfway to the next one, for places too tight to grab a +.
 function addAfter() {
   const b = copy(layout), h = handles[layout.corners.length + selected].position, at = selected + 1;
-  layout.corners.splice(at, 0, { x: h.x, y: -h.z, r: 70, bank: 0, dz: 0 }); selected = at; commit(b);
+  layout.corners.splice(at, 0, { x: h.x, y: -h.z, r: karting() ? 12 : 70, bank: 0, dz: 0 }); selected = at; commit(b);
 }
 function removeSelected() {
   if (selected < 0 || layout.corners.length <= 4) return;
@@ -297,32 +317,49 @@ function slider(host: HTMLElement, label: string, value: number, min: number, ma
 function button(host: HTMLElement, text: string, fn: () => void, cls = '') { const b = document.createElement('button'); b.textContent = text; b.className = cls; b.onclick = fn; host.append(b); return b; }
 function runoffNote(t: Track) {
   const e = document.getElementById('runoff'), q = t.runoff?.corners.find((c) => c.index === selected); if (!e || !q) return;
-  const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`, side = q.left ? 'right' : 'left';
+  const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`, side = q.left ? 'right' : 'left', who = karting() ? 'Karts' : 'Cars';
   e.className = q.ok ? '' : 'bad';
-  e.textContent = q.want < DEPTH_MIN - 5 ? `Run-off: not needed. Cars pass at ${kmh(q.approach)} without turning enough to run wide.`
-    : `Run-off: ${Math.round(q.have)} m of ${q.surface} on the ${side}, for cars arriving at ${kmh(q.approach)}. ${q.hit > 3 ? `Worst case reaches the barrier at ${kmh(q.hit)}.` : 'Cars stop before the barrier.'}${q.ok ? '' : q.want - q.have > 8 ? ' There isn’t room for more here: move the neighbouring track away, or slow the approach.' : ' That is too hard even with the deepest usual run-off: slow the approach, or try the other surface.'}`;
+  e.textContent = q.want < runoffFigures(t).depthMin - 5 ? `Run-off: not needed. ${who} pass at ${kmh(q.approach)} without turning enough to run wide.`
+    : `Run-off: ${Math.round(q.have)} m of ${q.surface} on the ${side}, for ${who.toLowerCase()} arriving at ${kmh(q.approach)}. ${q.hit > 3 ? `Worst case reaches the barrier at ${kmh(q.hit)}.` : `${who} stop before the barrier.`}${q.ok ? '' : q.want - q.have > 8 ? ' There isn’t room for more here: move the neighbouring track away, or slow the approach.' : ' That is too hard even with the deepest usual run-off: slow the approach, or try the other surface.'}`;
 }
+// Every rule for the chosen kart category: what was measured, what is asked, and who asks it. Failures come first.
+function drawChecks(t: Track) {
+  const box = document.getElementById('checks'); if (!box || !karting()) return;
+  const all = checkKart(t, layout), bad = all.filter((c) => !c.ok).length, was = box.querySelector('details')?.open;
+  const d = document.createElement('details'), s = document.createElement('summary'), list = document.createElement('ul'); d.open = was ?? showRules; d.ontoggle = () => { showRules = d.open; };
+  s.textContent = bad ? `${bad} of ${all.length} checks failed` : `All ${all.length} checks passed`; s.className = bad ? 'bad' : 'good';
+  for (const c of [...all].sort((a, b) => +a.ok - +b.ok)) {
+    const li = document.createElement('li'), top = document.createElement('b'), need = document.createElement('span'), src = document.createElement(c.source?.url ? 'a' : 'span');
+    top.textContent = `${c.ok ? '✓' : '✗'} ${c.label}: ${c.value}`; if (!c.ok) top.className = 'bad'; need.textContent = `${c.need}. ${c.note ?? ''}`;
+    src.textContent = c.source ? `Regulation: ${c.source.name}` : 'Our assumption'; if (src instanceof HTMLAnchorElement) { src.href = c.source!.url!; src.target = '_blank'; src.rel = 'noopener'; }
+    li.append(top, need, src); list.append(li);
+  }
+  const note = document.createElement('p'); note.textContent = 'A design aid, not a homologation check. The lap time is approximate: kart weight, grip, power and braking are our assumptions.';
+  d.append(s, list, note); box.replaceChildren(d);
+}
+let showRules = false;
 let stand = -1;
-const standView = () => { const g = props.stands[stand]; enterDrive(true, mod(g.s - 420, track.length)); view = 3; fixedStand = stand; };
+const standView = () => { const g = props.stands[stand]; enterDrive(true, mod(g.s - (karting() ? 120 : 420), track.length)); view = 3; fixedStand = stand; };
+const span = (v: [number, number]) => v;
 function buildPanel() {
   const p = $('panel'); p.replaceChildren(); document.body.classList.toggle('corner', selected >= 0 || stand >= 0);
   const h = document.createElement('h2'), d = document.createElement('p'), row = document.createElement('div'); row.className = 'row';
   p.append(h, d);
-  const c = layout.corners[selected];
+  const c = layout.corners[selected], kart = karting();
   if (c) {
     const info = track.corners.find((q) => q.index === selected);
     h.textContent = `Turn ${cornerNumber(selected) || ''}`;
     if (info) d.textContent = `${Math.round(info.speed * 3.6)} km/h at the slowest point`;
     const note = document.createElement('p'); note.id = 'runoff'; p.append(note); runoffNote(track);
-    slider(p, 'Radius', c.r, 14, 320, 2, (v) => `${v} m`, (v) => (c.r = v));
-    slider(p, 'Raise or lower', c.dz, -25, 25, 1, (v) => `${v > 0 ? '+' : ''}${v} m`, (v) => (c.dz = v));
-    slider(p, 'Banking', c.bank, 0, 14, 1, (v) => `${v}°`, (v) => (c.bank = v));
+    slider(p, 'Radius', c.r, ...span(kart ? KART_LIMITS.radius : [14, 320]), kart ? 1 : 2, (v) => `${v} m`, (v) => (c.r = v));
+    slider(p, 'Raise or lower', c.dz, kart ? -6 : -25, kart ? 6 : 25, 1, (v) => `${v > 0 ? '+' : ''}${v} m`, (v) => (c.dz = v));
+    slider(p, 'Banking', c.bank, 0, kart ? KART_LIMITS.bank : 14, 1, (v) => `${v}°`, (v) => (c.bank = v));
     const l = document.createElement('label'), s = document.createElement('select'); l.append('Run-off surface', s); l.className = 'pick';
     const auto = track.runoff!.corners.find((q) => q.index === selected)?.surface ?? 'gravel';
     s.add(new Option(c.surf ? 'Automatic' : `Automatic (${auto})`, '')); s.add(new Option('Gravel', 'gravel')); s.add(new Option('Asphalt', 'asphalt')); s.value = c.surf ?? '';
     s.onchange = () => { const b = copy(layout); if (s.value) c.surf = s.value as 'gravel' | 'asphalt'; else delete c.surf; commit(b); }; p.append(l);
     h.before(button(p, 'Add corner after', addAfter, 'add'));
-    button(row, 'Drive from here', () => { const s = track.vertexS[selected]; enterDrive(false, mod(s - 260, track.length)); }, 'primary');
+    button(row, 'Drive from here', () => { const s = track.vertexS[selected]; enterDrive(false, mod(s - (kart ? 75 : 260), track.length)); }, 'primary');
     button(row, 'Delete', removeSelected).disabled = layout.corners.length <= 4;
     button(row, 'Done', () => select(-1));
   } else if (props.stands[stand]) {
@@ -331,14 +368,23 @@ function buildPanel() {
     button(row, 'Watch from here', standView, 'primary'); button(row, 'Done', () => pickStand(-1));
   } else {
     h.textContent = 'Whole track'; d.textContent = 'Drag a number to move a corner, or a + to add one. Tap a grandstand to see its view.';
-    slider(p, 'Track width', layout.width, 10, 20, 1, (v) => `${v} m`, (v) => (layout.width = v));
-    slider(p, 'Deepest dig', layout.dig, 0, 60, 2, (v) => `${v} m`, (v) => (layout.dig = v));
-    slider(p, 'Steepest slope', layout.grade, 5, 20, 1, (v) => `${v}%`, (v) => (layout.grade = v));
-    slider(p, 'Grandstands', layout.stands, 0, 14, 1, (v) => String(v), (v) => (layout.stands = v));
+    const venue = document.createElement('label'), kind = document.createElement('select'); venue.append('Venue', kind); venue.className = 'pick';
+    kind.add(new Option('Car circuit', 'car')); kind.add(new Option('Kart track', 'kart')); kind.value = kindOf(layout);
+    kind.onchange = () => open(otherLayout() ?? copy(kart ? TERRACES : KART_TRACK)); p.append(venue);
+    if (kart) {
+      const l = document.createElement('label'), s = document.createElement('select'); l.append('Rules', s); l.className = 'pick';
+      for (const r of RULE_SETS) s.add(new Option(r.name, r.id)); s.value = ruleSet(layout).id;
+      s.onchange = () => { const b = copy(layout); layout.rules = s.value as RuleSet; commit(b); }; p.append(l);
+      const box = document.createElement('div'); box.id = 'checks'; p.append(box); drawChecks(track);
+    }
+    slider(p, 'Track width', layout.width, ...span(kart ? KART_LIMITS.width : [10, 20]), 1, (v) => `${v} m`, (v) => (layout.width = v));
+    slider(p, 'Deepest dig', layout.dig, 0, kart ? KART_LIMITS.dig[1] : 60, kart ? 1 : 2, (v) => `${v} m`, (v) => (layout.dig = v));
+    slider(p, 'Steepest slope', layout.grade, ...span(kart ? KART_LIMITS.grade : [5, 20]), 1, (v) => `${v}%`, (v) => (layout.grade = v));
+    slider(p, 'Grandstands', layout.stands, 0, kart ? KART_LIMITS.stands : 14, 1, (v) => String(v), (v) => (layout.stands = v));
     const l = document.createElement('label'), s = document.createElement('select'); l.append('Pits and paddock', s); l.className = 'pick';
     const side = track.pit ? (track.pit.side > 0 ? 'left' : 'right') : 'no room';
     s.add(new Option(layout.pit ? 'Automatic' : `Automatic (${side})`, '')); for (const [v, n] of [['left', 'Left side'], ['right', 'Right side'], ['none', 'None']]) s.add(new Option(n + (layout.pit === v && v !== 'none' && !track.pit ? ' (no room)' : ''), v)); s.value = layout.pit ?? '';
-    s.onchange = () => { const b = copy(layout); if (s.value) layout.pit = s.value as Layout['pit']; else delete layout.pit; commit(b); }; p.append(l);
+    s.onchange = () => { const b = copy(layout); if (s.value) layout.pit = s.value as Layout['pit']; else delete layout.pit; commit(b); }; if (!kart) p.append(l); // the pits are sized for cars
     button(row, 'Done', () => document.body.classList.remove('setup'), 'compact');
   }
   if (row.children.length) p.append(row);
@@ -349,18 +395,20 @@ function refreshUi() {
   stat('Lap estimate', fmt(track.lapTime), Math.abs(lapChange) > 0.04 ? `${lapChange > 0 ? '+' : '−'}${Math.abs(lapChange).toFixed(1)}` : '', lapChange < 0 ? 'good' : 'bad');
   stat('Length', `${(track.length / 1000).toFixed(2)} km`);
   stat('Top speed', `${Math.round(track.topSpeed * 3.6)} km/h`);
+  if (karting()) { const bad = checkKart(track, layout).filter((c) => !c.ok).length; stat('Width', `${layout.width} m`); stat('Rules', bad ? `${bad} failed` : 'All pass'); }
   const seats = props.stands, seen = seats.length ? seats.reduce((a, g) => a + g.corners, 0) / seats.length : 0;
-  stat('Corners in view', seats.length ? seen.toFixed(1) : '–');
+  if (!karting()) stat('Corners in view', seats.length ? seen.toFixed(1) : '–');
   const short = track.runoff!.corners.filter((q) => !q.ok).length;
   stat('Run-off', short ? `${short} too short` : 'All clear');
-  stat('Earth moved', `${((track.cut + track.fill) / 1e6).toFixed(2)}M m³`);
+  if (!karting()) stat('Earth moved', `${((track.cut + track.fill) / 1e6).toFixed(2)}M m³`);
   $<HTMLButtonElement>('undo').disabled = !undoStack.length; $<HTMLButtonElement>('redo').disabled = !redoStack.length;
-  const names = PRESETS.map((p) => p.name);
+  const names = PRESETS.map((p) => p.name), away = otherLayout();
   for (const id of ['layout', 'pick']) {
     const sel = $<HTMLSelectElement>(id); sel.replaceChildren(); if (!names.includes(layout.name)) sel.add(new Option(layout.name, 'current'));
+    if (away && !names.includes(away.name)) sel.add(new Option(away.name, 'other'));
     PRESETS.forEach((p, i) => sel.add(new Option(p.name, String(i)))); sel.value = names.includes(layout.name) ? String(names.indexOf(layout.name)) : 'current';
   }
-  $('facts').textContent = `${(track.length / 1000).toFixed(2)} km, ${track.corners.length} corners, about ${fmt(track.lapTime)} a lap`;
+  $('facts').textContent = `${karting() ? `Kart track, ${layout.width} m wide: ` : ''}${(track.length / 1000).toFixed(2)} km, ${track.corners.length} corners, about ${fmt(track.lapTime)} a lap`;
   buildPanel(); drawChart();
 }
 function drawChart() {
@@ -394,7 +442,7 @@ let rec = new Float32Array(1), lastS = 0, note = 0, shake = 0;
 const look = { yaw: 0, x: 0, y: 0, pitch: 0 };
 const chase = new THREE.Vector3();
 
-function enterDrive(watch: boolean, s = track.length - 230) {
+function enterDrive(watch: boolean, s = track.length - runUp()) {
   if (track.crossing) { if (mode === 'home') goEdit(); $('warn').textContent = 'Separate the crossing sections before driving. Bridges aren’t built yet.'; return; }
   fixedStand = seat = -1; if (view === 3) view = 0;
   mode = 'drive'; sun.castShadow = true; document.body.dataset.mode = 'drive'; overlay.visible = false; orbit.enabled = false; canvas.style.cursor = '';
@@ -409,7 +457,7 @@ function exitDrive() {
   freeSticks(); rumble.stop(gamepad()); mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; sound.stop();
   camera.near = 5; camera.fov = 50; camera.up.set(0, 1, 0); viewShift(); camera.updateProjectionMatrix();
   // The whole circuit, with the corner you just drove picked out and its settings open.
-  let bi = -1, bd = 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
+  let bi = -1, bd = karting() ? 50 : 140; track.corners.forEach((c) => { const d = Math.abs(mod(c.s - car.s + track.length / 2, track.length) - track.length / 2); if (d < bd) { bd = d; bi = c.index; } });
   select(bi); drawChart(); overview();
 }
 // The first screen, and where the Home buttons lead: the whole circuit with a few big choices.
@@ -421,7 +469,7 @@ function goHome() {
 function goEdit() { mode = 'design'; document.body.dataset.mode = 'design'; overlay.visible = true; orbit.enabled = true; drawChart(); overview(); }
 // Opening the menu pauses the drive; closing it any way but Edit or Home carries on.
 const menu = $<HTMLDialogElement>('menu');
-function backOnTrack() { car.place(mod(car.s - 60, track.length), 35); valid = false; lastS = car.s; }
+function backOnTrack() { car.place(mod(car.s - (karting() ? 15 : 60), track.length), karting() ? 9 : 35); valid = false; lastS = car.s; }
 function openMenu() { if (menu.open) return; keys.clear(); freeSticks(); sound.stop(); rumble.stop(gamepad()); $('buzz').hidden = !canRumble(gamepad()); menu.showModal(); }
 menu.addEventListener('close', () => { if (mode === 'drive') { sound.level(); canvas.focus({ preventScroll: true }); } });
 menu.addEventListener('click', (e) => { if (e.target === menu) menu.close(); }); // tap outside
@@ -461,7 +509,7 @@ function placeCar() {
   M.makeBasis(Rt, U, F.clone().negate());
   model.root.quaternion.setFromRotationMatrix(M); model.root.position.set(car.x, car.z, -car.y);
   model.body.rotation.z = car.ay * 0.00035; model.body.rotation.x = -car.ax * 0.0003;
-  model.spin(roll, car.steer); model.wheel.rotation.z = clamp(car.steer * 7, -1.7, 1.7); model.cockpit(mode === 'drive' && view === 0); model.braking(car.brake > 0.1); model.display(car.gear, car.vx * 3.6, car.rpm);
+  model.spin(roll, car.steer); model.wheel.rotation.z = clamp(car.steer * model.ratio, -1.7, 1.7); model.cockpit(mode === 'drive' && view === 0); model.braking(car.brake > 0.1); model.display(car.gear, car.vx * 3.6, car.rpm);
 }
 // From the seats: stay with one grandstand, or cut to whichever has the best view of the car.
 const gaze = new THREE.Vector3();
@@ -480,27 +528,28 @@ function standCamera(dt: number) {
 }
 // The driver's eyes. Framed like a sim's cockpit: about half a metre from the wheel, which starts just below
 // the horizon and takes a quarter of a wide screen. Upright, the view is wider so both hands still fit.
+const KARTER = { y: 0.86, z: 0.2, pitch: -0.2, fov: 66 }, KARTER_TALL = { ...KARTER, pitch: -0.14, fov: 84 }; // sitting up, looking over the wheel
 const WIDE = { y: 0.8, z: 0.04, pitch: -0.09, fov: 58 }, TALL = { y: 0.82, z: 0.12, pitch: -0.1, fov: 75 };
 function driveCamera(dt: number) {
-  const t = track, v = car.vx, ease = (r: number) => 1 - Math.exp(-r * dt);
-  const f = car.s + 12 + v * 0.55, j = mod(Math.round(f / t.ds), t.n);
+  const t = track, kart = karting(), v = car.vx, ease = (r: number) => 1 - Math.exp(-r * dt);
+  const f = car.s + (kart ? 4 : 12) + v * 0.55, j = mod(Math.round(f / t.ds), t.n);
   const rel = Math.atan2(t.y[j] - car.y, t.x[j] - car.x) - car.heading;
   look.yaw += (clamp(Math.atan2(Math.sin(rel), Math.cos(rel)) * 0.55, -0.42, 0.42) - look.yaw) * ease(5);
   const g = calm ? 0 : 1;
   look.x += (car.ay * 0.0011 * g - look.x) * ease(9); look.pitch += (-car.ax * 0.0005 * g - look.pitch) * ease(9); look.y += ((9.8 - car.az) * 0.0007 * g - look.y) * ease(9);
   const rough = car.surface === 'road' ? 0.12 : car.surface === 'asphalt' ? 0.3 : car.surface === 'kerb' ? 1 : 1.5;
   shake = Math.max(shake * Math.exp(-7 * dt), Math.min(1, car.hit / 12) * 3);
-  const jit = g * (rough * Math.min(1, v / 60) + shake) * 0.006, now = performance.now() / 1000;
+  const jit = g * (rough * Math.min(1, v / (kart ? 20 : 60)) + shake) * 0.006, now = performance.now() / 1000;
   const sx = Math.sin(now * 71) * jit, sy = Math.sin(now * 93 + 1) * jit;
   camera.up.set(0, 1, 0);
   if (view === 0) {
-    const head = camera.aspect > 1 ? WIDE : TALL;
+    const head = camera.aspect > 1 ? (kart ? KARTER : WIDE) : kart ? KARTER_TALL : TALL;
     eye.set(look.x + sx, head.y + look.y + sy, head.z).applyQuaternion(model.root.quaternion).add(model.root.position);
     camera.position.copy(eye); Q.setFromEuler(E.set(head.pitch + look.pitch, look.yaw, -look.yaw * 0.12, 'YXZ')); camera.quaternion.copy(model.root.quaternion).multiply(Q);
     camera.fov += (head.fov + v * 0.07 - camera.fov) * ease(4);
   } else {
     if (view === 3 && props.stands.length) { standCamera(dt); return; }
-    const [back, up, fov] = view === 1 ? [6.6, 2.05, 58] : [30, 24, 48];
+    const [back, up, fov] = view === 1 ? (kart ? [3.5, 1.5, 58] : [6.6, 2.05, 58]) : kart ? [13, 11, 48] : [30, 24, 48];
     aim.set(-Math.cos(car.heading + look.yaw * 0.5), 0, Math.sin(car.heading + look.yaw * 0.5)).multiplyScalar(back).add(model.root.position); aim.y += up - F.y * back * 0.7;
     if (chase.lengthSq() === 0 || chase.distanceTo(aim) > 60) chase.copy(aim);
     chase.lerp(aim, ease(view === 1 ? 16 : 6)); camera.position.copy(chase).x += sx * 2;
@@ -523,11 +572,11 @@ let pitted = false;
 function drive(dt: number) {
   acc = Math.min(acc + dt, 0.1); const h = 1 / 240; let c: Controls = { steer: 0, throttle: 0, brake: 0 }, hit = 0;
   while (acc >= h) {
-    acc -= h; c = input(h); car.step(c, h); hit = Math.max(hit, car.hit); roll += (car.vx / 0.36) * h;
+    acc -= h; c = input(h); car.step(c, h); hit = Math.max(hit, car.hit); roll += (car.vx / model.radius) * h;
     const s = car.s;
     if (lastS > track.length * 0.75 && s < track.length * 0.25) finishLap();
     else if (lastS < track.length * 0.25 && s > track.length * 0.75) timing = false;
-    if (timing) { lapTime += h; if (Number.isNaN(rec[car.i])) rec[car.i] = lapTime; if (Math.abs(car.l) > track.half + 2.2 && !inLane(track.pit, car.i, car.l)) valid = false; }
+    if (timing) { lapTime += h; if (Number.isNaN(rec[car.i])) rec[car.i] = lapTime; if (Math.abs(car.l) > track.half + car.spec.halfWidth + 1.2 && !inLane(track.pit, car.i, car.l)) valid = false; }
     lastS = s;
   }
   car.hit = hit;
@@ -535,7 +584,7 @@ function drive(dt: number) {
   placeCar(); driveCamera(dt); shadowAround(model.root.position, 75);
   const f = feelOf(car); sound.update(car.rpm, car.throttle, f); showGrip(f);
   if (!auto) rumble.update(f, gamepad(), document.body.classList.contains('thumbs'), car); else rumble.stop(gamepad());
-  $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = String(car.gear);
+  $('kmh').textContent = String(Math.round(car.vx * 3.6)); $('gear').textContent = car.spec.gears.length > 1 ? String(car.gear) : '';
   $('brk').style.setProperty('--v', String(car.brake)); $('thr').style.setProperty('--v', String(car.throttle));
   $('lap').textContent = fmt(lapTime);
   if (timing) {
@@ -603,8 +652,8 @@ press('share', async () => {
   setTimeout(() => (b.textContent = 'Copy link'), 2200);
 });
 for (const id of ['layout', 'pick']) $(id).addEventListener('change', () => {
-  const v = $<HTMLSelectElement>(id).value; if (v === 'current') return;
-  undoStack.push(layout); redoStack = []; layout = copy(PRESETS[+v]); selected = -1; save(); rebuild(); overview();
+  const v = $<HTMLSelectElement>(id).value, back = v === 'other' ? otherLayout() : null; if (v === 'current' || (v === 'other' && !back)) return;
+  open(back ?? copy(PRESETS[+v]));
 });
 // Drag sticks. Left half of the screen steers, right half is throttle (up) and brake (down). The stick
 // centres wherever the thumb lands. A mouse has one pointer, so its drag does both at once.
@@ -663,11 +712,11 @@ function viewShift() {
 function overview() {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < track.n; i++) { x0 = Math.min(x0, track.x[i]); x1 = Math.max(x1, track.x[i]); y0 = Math.min(y0, track.y[i]); y1 = Math.max(y1, track.y[i]); }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, v = new THREE.Vector3();
-  const safe = safeArea(); viewShift(); orbit.target.set(cx, 95, -cy); fly = null; framed = true;
+  const safe = safeArea(); viewShift(); orbit.target.set(cx, karting() ? track.z[0] : 95, -cy); fly = null; framed = true;
   // Step back until the whole lap sits clear of the panels. A phone held sideways may look from the east
   // instead of the south, if that lays a tall circuit along the screen and shows it larger.
   const from = [[-0.1, 1.35, 0.85], [0.85, 1.35, 0.1]].slice(0, short() ? 2 : 1).map((q) => new THREE.Vector3(...q).normalize());
-  search: for (let d = 500; d < 4100; d *= 1.04) for (const dir of from) {
+  search: for (let d = karting() ? 120 : 500; d < 4100; d *= 1.04) for (const dir of from) {
     camera.position.copy(orbit.target).addScaledVector(dir, d); camera.lookAt(orbit.target); camera.updateMatrixWorld();
     let ok = true;
     for (let i = 0; ok && i < track.n; i += 12) { v.set(track.x[i], track.z[i], -track.y[i]).project(camera); const px = (v.x * 0.5 + 0.5) * W, py = (0.5 - v.y * 0.5) * H; ok = px > safe.l && px < safe.r && py > safe.t && py < safe.b; }
@@ -704,8 +753,8 @@ async function init() {
   const open = (x: number, y: number) => { const [lon, lat] = terrain.lonLat(x, y), u = clamp(Math.floor(((lon - bbox[0]) / (bbox[2] - bbox[0])) * 512), 0, 511), v = clamp(Math.floor(((bbox[3] - lat) / (bbox[3] - bbox[1])) * 512), 0, 511), o = (v * 512 + u) * 4; return clamp((px[o] * 0.3 + px[o + 1] * 0.6 + px[o + 2] * 0.1 - 46) / 32, 0, 1); };
   ground = new GroundMesh(terrain, image, bbox); scene.add(ground.group);
   props = new Props(terrain, open); scene.add(props.group);
-  let stored: string | null = null; try { stored = localStorage.getItem(SAVE); } catch { /* private mode */ }
-  layout = decodeLayout(location.hash.slice(1), terrain) ?? decodeLayout(stored ?? '', terrain) ?? copy(TERRACES);
+  let last: Kind = 'car'; try { if (localStorage.getItem(LAST) === 'kart') last = 'kart'; } catch { /* private mode */ }
+  layout = decodeLayout(location.hash.slice(1), terrain) ?? stored(last) ?? stored('car') ?? copy(TERRACES);
   document.body.dataset.mode = 'home';
   resize(); rebuild(); goHome(); requestAnimationFrame(frame);
 }
