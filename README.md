@@ -19,7 +19,7 @@ The app is a browser game-style editor on real elevation data for the Nishiwaki 
 - **Racing line and kerbs.** The line is worked out from lap time and uses the full road. Raised kerbs go where it clips an apex, and dropped kerbs where it runs wide at the exit.
 - **Pits and paddock.** A drivable pit lane, garages, race control and paddock beside the start straight, on either side. The pit limiter holds 80 km/h.
 - **Grandstands.** One long main stand opposite the pits, then stands at the corners that add the most: corners in view, close action, and parts of the lap no other stand sees. Tap one to see what it sees, or watch a lap from its seats.
-- **Compare. Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
+- **Compare.** Every edit shows the change in estimated lap time and earth moved. "Copy link" puts the whole layout in a URL.
 
 One set of car figures drives both the lap estimate and the car: downforce, drag, engine power, shared tyre grip for turning and braking, and lighter or heavier grip over crests and dips. It is meant to be believable, not a validated model of a real car.
 
