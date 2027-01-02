@@ -30,3 +30,13 @@ data/fixtures/analysis_test.json
 
 # Hand-edit session log (local only, written by scripts/serve.py)
 logs/
+
+# Node / Vite
+node_modules/
+dist/
+.vercel/
+
+# iPhone app
+ios/TrackLab/web/
+ios/build/
+xcuserdata/
